@@ -789,8 +789,12 @@ export const ReportsList: React.FC<ReportsListProps> = ({
                       <td className="p-2 font-bold text-gray-900 border-r border-gray-100 whitespace-nowrap">
                         {row.officeName}
                       </td>
-                      <td className="p-2 text-right border-r border-gray-100 font-mono text-gray-600">
-                        {valCell(row.lastBalance)}
+                      <td className="p-2 text-right border-r border-gray-100 font-mono text-gray-800 font-bold">
+                        {row.lastBalance !== null && row.lastBalance !== undefined ? (
+                          <span className="font-mono">{formatNumber(row.lastBalance)}</span>
+                        ) : (
+                          <span className="text-gray-300 select-none">0</span>
+                        )}
                       </td>
 
                       {/* 10 Received Categories */}

@@ -342,10 +342,10 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
   const numReturned = parseInt(returnedToSender, 10) || 0;
   const numMissent = parseInt(missent, 10) || 0;
 
-  // Auto Deposit / Not Delivered = Total Available - Delivered - Returned - Missent
+  // Auto Deposit / Not Delivered = Total Available - Delivered - Returned - Missent (100% Strictly Automatic)
   const autoDepositValue = Math.max(0, totalAvailableArticles - totalDelivered - numReturned - numMissent);
 
-  const numDeposit = deposit === '' ? autoDepositValue : parseInt(deposit, 10) || 0;
+  const numDeposit = autoDepositValue;
 
   // EMTTS Auto Calculation
   const numEmttsUpdated = parseInt(emttsUpdated, 10) || 0;
@@ -1233,30 +1233,26 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
                 <span className="text-[10px] text-gray-500 mt-1 block">Misdirected to this office</span>
               </div>
 
-              {/* Deposit / Not Delivered */}
-              <div className="bg-blue-50/60 border border-blue-200 p-3.5 rounded-lg">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold text-blue-900">
+              {/* Deposit / Not Delivered — 100% Auto-Calculated (No Manual Entry) */}
+              <div className="bg-blue-50/90 border-2 border-blue-300 p-3.5 rounded-lg shadow-2xs">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="font-extrabold text-blue-950 text-xs">
                     Deposit / Not Delivered (ڈیپازٹ ڈاک)
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setDeposit(String(autoDepositValue))}
-                    className="text-[10px] text-blue-700 hover:underline font-extrabold"
-                  >
-                    Auto ({autoDepositValue})
-                  </button>
+                  <span className="text-[10px] bg-blue-200 text-blue-900 px-2 py-0.5 rounded font-black uppercase tracking-wider">
+                    خودکار حساب
+                  </span>
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  placeholder={String(autoDepositValue)}
-                  value={deposit}
-                  onChange={(e) => setDeposit(e.target.value)}
-                  className="w-full bg-white border border-blue-300 text-gray-900 text-sm font-extrabold rounded-lg p-2 focus:ring-1 focus:ring-blue-500 font-mono"
-                />
-                <span className="text-[10px] text-blue-700 mt-1 block font-medium">
-                  Auto-calculated: {formatNumber(autoDepositValue)} articles
+                <div className="bg-white border-2 border-blue-400 rounded-lg p-2 flex items-center justify-between shadow-inner">
+                  <span className="text-xl font-black font-mono text-blue-900">
+                    {formatNumber(autoDepositValue)}
+                  </span>
+                  <span className="text-[10px] text-blue-700 font-bold uppercase">
+                    Auto Articles
+                  </span>
+                </div>
+                <span className="text-[11px] text-blue-800 mt-1.5 block font-bold">
+                  ✓ خودکار فارمولا کٹوتی — دستی اندراج کی ضرورت نہیں ہے۔
                 </span>
               </div>
             </div>

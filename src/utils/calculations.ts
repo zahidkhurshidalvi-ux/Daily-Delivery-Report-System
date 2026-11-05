@@ -47,13 +47,20 @@ export function summarizeReports(reports: DailyReport[]): ReportSummaryTotals {
   let totalClosingBalance = 0;
 
   for (const r of reports) {
-    totalLastBalance += Number(r.lastBalance) || 0;
-    totalReceived += Number(r.receivedToday) || 0;
-    totalDelivered += Number(r.delivered) || 0;
-    totalReturned += Number(r.returnedToSender) || 0;
-    totalMissent += Number(r.missent) || 0;
-    totalDeposit += Number(r.deposit) || 0;
-    totalClosingBalance += Number(r.closingBalance) || 0;
+    const lb = Math.max(0, Number(r.lastBalance) || 0);
+    const rec = Math.max(0, Number(r.receivedToday) || 0);
+    const del = Math.max(0, Number(r.delivered) || 0);
+    const ret = Math.max(0, Number(r.returnedToSender) || 0);
+    const mis = Math.max(0, Number(r.missent) || 0);
+    const dep = Math.max(0, lb + rec - del - ret - mis);
+
+    totalLastBalance += lb;
+    totalReceived += rec;
+    totalDelivered += del;
+    totalReturned += ret;
+    totalMissent += mis;
+    totalDeposit += dep;
+    totalClosingBalance += dep;
   }
 
   return {
@@ -376,6 +383,20 @@ export function buildDailyPostmanArticleReport(
 
   const normKey = (s: string) => String(s || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
 
+  // Pre-index the latest past submitted report strictly before minDate for all offices
+  const latestPastReportByOffice = new Map<string, DailyReport>();
+  for (const r of validReports) {
+    if (r.submittedBy === 'NOT_SUBMITTED' || r.remarks?.includes('Report not submitted')) continue;
+    const rDate = normalizeDateToIso(r.date) || r.date;
+    if (!rDate || rDate >= minDate) continue;
+    const rNorm = normKey(r.officeName);
+    const existing = latestPastReportByOffice.get(rNorm);
+    const existingDate = existing ? (normalizeDateToIso(existing.date) || existing.date) : '';
+    if (!existing || rDate > existingDate) {
+      latestPastReportByOffice.set(rNorm, r);
+    }
+  }
+
   let globalSrNo = 1;
   const officeGroups: OfficeReportGroup[] = [];
   const allRows: PostmanReportRow[] = [];
@@ -384,15 +405,32 @@ export function buildDailyPostmanArticleReport(
     const officeNorm = normKey(office.name);
     const officeReports = relevantReports.filter((r) => normKey(r.officeName) === officeNorm);
 
+    // Compute previous day's deposit to carry forward as next day's opening balance
+    let prevDeposit: number | null = null;
+    const pastRep = latestPastReportByOffice.get(officeNorm);
+    if (pastRep) {
+      const pAvail = (Number(pastRep.lastBalance) || 0) + (Number(pastRep.receivedToday) || 0);
+      const pDel = Number(pastRep.delivered) || 0;
+      const pRet = Number(pastRep.returnedToSender) || 0;
+      const pMis = Number(pastRep.missent) || 0;
+      const pCalc = Math.max(0, pAvail - pDel - pRet - pMis);
+      const pDep = pastRep.deposit !== undefined && pastRep.deposit !== null && !isNaN(Number(pastRep.deposit))
+        ? Number(pastRep.deposit)
+        : pCalc;
+      prevDeposit = Math.max(0, pDep);
+    } else if (office.initialBalance && Number(office.initialBalance) < 50000) {
+      prevDeposit = Math.max(0, Number(office.initialBalance));
+    }
+
     let row: PostmanReportRow;
 
     if (isDateRange) {
       // MULTI-DATE DATE RANGE AGGREGATION: Aggregate all submissions for this office
-      row = createPostmanRangeRow(globalSrNo++, office.name, '', undefined, true, officeReports);
+      row = createPostmanRangeRow(globalSrNo++, office.name, '', undefined, true, officeReports, prevDeposit);
     } else {
       // SINGLE DATE MODE: Exactly one report row per office for the target date
       const rep = officeReports[0];
-      row = createPostmanRow(globalSrNo++, office.name, '', undefined, true, rep);
+      row = createPostmanRow(globalSrNo++, office.name, '', undefined, true, rep, prevDeposit);
     }
 
     allRows.push(row);
@@ -505,7 +543,8 @@ function createPostmanRow(
   postmanName: string,
   postmanId: string | undefined,
   isRegisteredPostman: boolean,
-  report?: DailyReport
+  report?: DailyReport,
+  previousDepositBalance?: number | null
 ): PostmanReportRow {
   const isMissingReport = !report || report.submittedBy === 'NOT_SUBMITTED' || report.remarks?.includes('Report not submitted');
 
@@ -517,6 +556,11 @@ function createPostmanRow(
       emptyDel[cat.key] = null;
     });
 
+    const carriedBal =
+      previousDepositBalance !== undefined && previousDepositBalance !== null && !isNaN(previousDepositBalance)
+        ? Math.max(0, previousDepositBalance)
+        : null;
+
     return {
       srNo,
       officeName,
@@ -526,21 +570,26 @@ function createPostmanRow(
       status: 'Report Not Submitted',
       hasSubmission: false,
       report,
-      lastBalance: null,
+      lastBalance: carriedBal,
       received: emptyRec,
       receivedTotal: null,
       delivered: emptyDel,
       deliveredTotal: null,
-      totalAvailable: null,
+      totalAvailable: carriedBal,
       returnedToSender: null,
       missent: null,
-      deposit: null,
+      deposit: carriedBal,
       deliveryPercentage: null,
     };
   }
 
-  // Populate actual figures
-  const lastBal = Number(report.lastBalance) || 0;
+  // Populate actual figures:
+  // Previous day's deposit carried forward as opening balance (Last Balance)
+  const lastBal =
+    previousDepositBalance !== undefined && previousDepositBalance !== null && !isNaN(previousDepositBalance)
+      ? Math.max(0, previousDepositBalance)
+      : Math.max(0, Number(report.lastBalance) || 0);
+
   const recMap: Record<string, number | null> = {};
   const delMap: Record<string, number | null> = {};
   let recSum = 0;
@@ -564,19 +613,26 @@ function createPostmanRow(
     delSum = Number(report.delivered) || 0;
   }
 
+  // Total Available = Last Balance (previous day's deposit) + Total Received Today
   const totalAvail = lastBal + recSum;
-  const retVal = report.returnedToSender !== undefined && report.returnedToSender !== null ? Number(report.returnedToSender) || 0 : null;
-  const misVal = report.missent !== undefined && report.missent !== null ? Number(report.missent) || 0 : null;
 
-  // Deposit / Not Delivered = Total Available - Delivered - Returned - Missent
-  const calcDeposit = totalAvail - delSum - (retVal || 0) - (misVal || 0);
-  const finalDeposit = report.deposit !== undefined && report.deposit !== null ? Number(report.deposit) : calcDeposit;
+  const retVal =
+    report.returnedToSender !== undefined && report.returnedToSender !== null
+      ? Math.max(0, Number(report.returnedToSender) || 0)
+      : 0;
+  const misVal =
+    report.missent !== undefined && report.missent !== null
+      ? Math.max(0, Number(report.missent) || 0)
+      : 0;
+
+  // Deposit / Not Delivered = Total Available - Delivered - Returned - Missent (Automatically Calculated)
+  const calcDeposit = Math.max(0, totalAvail - delSum - retVal - misVal);
 
   const delPct = totalAvail > 0 ? (delSum / totalAvail) * 100 : 0;
 
   // Check if Incomplete
   let status: ReportSubmissionStatus = 'Submitted';
-  if (lastBal < 0 || recSum < 0 || delSum < 0 || (retVal !== null && retVal < 0) || (misVal !== null && misVal < 0)) {
+  if (lastBal < 0 || recSum < 0 || delSum < 0 || retVal < 0 || misVal < 0) {
     status = 'Incomplete';
   }
 
@@ -597,7 +653,7 @@ function createPostmanRow(
     totalAvailable: totalAvail,
     returnedToSender: retVal,
     missent: misVal,
-    deposit: finalDeposit,
+    deposit: calcDeposit,
     deliveryPercentage: delPct,
   };
 }
@@ -611,7 +667,8 @@ function createPostmanRangeRow(
   postmanName: string,
   postmanId: string | undefined,
   isRegisteredPostman: boolean,
-  pReports: DailyReport[]
+  pReports: DailyReport[],
+  previousDepositBalance?: number | null
 ): PostmanReportRow {
   const valid = pReports.filter(
     (r) => r && r.submittedBy !== 'NOT_SUBMITTED' && !r.remarks?.includes('Report not submitted')
@@ -654,8 +711,11 @@ function createPostmanRangeRow(
     return da.localeCompare(db);
   });
 
-  // Opening balance is the lastBalance of the earliest submission in the range
-  const openingLastBal = Number(sorted[0].lastBalance) || 0;
+  // Opening balance is the previous deposit before the date range, or earliest submission's lastBalance
+  const openingLastBal =
+    previousDepositBalance !== undefined && previousDepositBalance !== null && !isNaN(previousDepositBalance)
+      ? Math.max(0, previousDepositBalance)
+      : Math.max(0, Number(sorted[0].lastBalance) || 0);
 
   const recMap: Record<string, number | null> = {};
   const delMap: Record<string, number | null> = {};
@@ -690,12 +750,14 @@ function createPostmanRangeRow(
 
     recSum += dayRec;
     delSum += dayDel;
-    retSum += Number(r.returnedToSender) || 0;
-    misSum += Number(r.missent) || 0;
+    retSum += Math.max(0, Number(r.returnedToSender) || 0);
+    misSum += Math.max(0, Number(r.missent) || 0);
   }
 
+  // Total Available for the range = Opening Last Balance + Total Received in Range
   const totalAvail = openingLastBal + recSum;
-  const deposit = totalAvail - delSum - retSum - misSum;
+  // Final Deposit at end of range = Total Available - Total Delivered - Total Returned - Total Missent
+  const deposit = Math.max(0, totalAvail - delSum - retSum - misSum);
   const delPct = totalAvail > 0 ? (delSum / totalAvail) * 100 : 0;
 
   return {
