@@ -1,8 +1,8 @@
 import { DailyReport, PostOffice, OfficialHoliday, Postman } from '../types';
 
 /**
- * Calculates Today's Closing Balance using the official formula:
- * Closing Balance = Last Balance + Received - Delivered - Returned to Sender - Missent - Deposit
+ * Calculates Today's Closing Balance using the official postal formula:
+ * Closing Balance = Deposit (the remaining undelivered balance at close of day: Last Balance + Received - Delivered - Returned to Sender - Missent)
  */
 export function calculateClosingBalance(
   lastBalance: number,
@@ -10,16 +10,18 @@ export function calculateClosingBalance(
   delivered: number,
   returnedToSender: number,
   missent: number,
-  deposit: number
+  deposit?: number
 ): number {
+  if (deposit !== undefined && deposit !== null && !isNaN(Number(deposit))) {
+    return Math.max(0, Number(deposit));
+  }
   const lb = Number(lastBalance) || 0;
   const rec = Number(receivedToday) || 0;
   const del = Number(delivered) || 0;
   const ret = Number(returnedToSender) || 0;
   const mis = Number(missent) || 0;
-  const dep = Number(deposit) || 0;
 
-  return lb + rec - del - ret - mis - dep;
+  return Math.max(0, lb + rec - del - ret - mis);
 }
 
 export interface ReportSummaryTotals {
@@ -1598,11 +1600,31 @@ export function getMissingDatesForOffice(
   // Strict upper bound: cannot be in the future beyond today
   const effectiveTarget = isoTarget > todayIso ? todayIso : isoTarget;
 
-  // Get all unique dates present in reports up to effectiveTarget, strictly bounded by effectiveStartDate
-  // Excludes 2026-07-29, any dates < effectiveStartDate, Sundays, and declared public holidays (e.g. 26/08/2026)
-  const allDates = Array.from(
-    new Set([...reports.map((r) => normalizeDateToIso(r.date)), effectiveTarget])
-  )
+  // Generate all consecutive calendar dates from effectiveStartDate to effectiveTarget
+  const dateCandidates = new Set<string>();
+  const [sy, sm, sd] = effectiveStartDate.split('-').map(Number);
+  const [ey, em, ed] = effectiveTarget.split('-').map(Number);
+  const cur = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+
+  let iter = 0;
+  while (cur <= end && iter < 365) {
+    iter++;
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = String(cur.getDate()).padStart(2, '0');
+    dateCandidates.add(`${y}-${m}-${d}`);
+    cur.setDate(cur.getDate() + 1);
+  }
+
+  // Also include any specific dates recorded in reports
+  for (const r of reports) {
+    const rd = normalizeDateToIso(r.date);
+    if (rd) dateCandidates.add(rd);
+  }
+  dateCandidates.add(effectiveTarget);
+
+  const allDates = Array.from(dateCandidates)
     .filter(
       (d) =>
         Boolean(d) &&

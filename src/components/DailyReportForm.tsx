@@ -15,6 +15,7 @@ import {
 } from '../utils/calculations';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Calculator,
   Save,
@@ -204,6 +205,13 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
     lastBalance: number;
   } | null>(null);
 
+  // Tracking the source of the Last Balance (for user transparency)
+  const [lastBalanceSource, setLastBalanceSource] = useState<{
+    type: 'previous_report' | 'initial_balance' | 'manual';
+    date?: string;
+    amount?: number;
+  }>({ type: 'manual' });
+
   // Selected Office Object
   const selectedOffice = sortedPostOffices.find((po) => po.name === selectedOfficeName);
 
@@ -212,16 +220,29 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
     if (editingReport) return;
 
     const office = postOffices.find((p) => p.name === selectedOfficeName);
-    if (!office) return;
+    if (!office || !selectedOfficeName) return;
 
-    // Find latest previous report before selected date
+    const normOffice = (name: string) => String(name || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+    const curDateIso = normalizeDateToIso(date) || date;
+
+    // Find latest submitted report for this office prior to the current selected date
     const officeReports = reports
-      .filter((r) => r.officeName === selectedOfficeName && r.date < date)
-      .sort((a, b) => (a.date > b.date ? -1 : 1));
+      .filter((r) => {
+        if (normOffice(r.officeName) !== normOffice(selectedOfficeName)) return false;
+        if (r.submittedBy === 'NOT_SUBMITTED' || r.remarks?.includes('Report not submitted')) return false;
+        const rDateIso = normalizeDateToIso(r.date) || r.date;
+        return rDateIso < curDateIso;
+      })
+      .sort((a, b) => {
+        const dateA = normalizeDateToIso(a.date) || a.date;
+        const dateB = normalizeDateToIso(b.date) || b.date;
+        return dateA > dateB ? -1 : 1;
+      });
 
     if (officeReports.length > 0) {
       const prev = officeReports[0];
-      const prevDeposit = Number(prev.deposit) || 0;
+      const prevDeposit = Number(prev.deposit);
+      const prevClosing = Number(prev.closingBalance);
       const prevCalculated = Math.max(
         0,
         (Number(prev.lastBalance) || 0) +
@@ -230,15 +251,29 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
           (Number(prev.returnedToSender) || 0) -
           (Number(prev.missent) || 0)
       );
-      const prevBal = prevDeposit > 0 ? prevDeposit : prevCalculated;
-      const safeBal = prevBal >= 0 && prevBal < 10000 ? prevBal : 0;
+
+      // In Pakistan Post daily postal operations, previous day's deposit is the closing balance carried forward as next day's opening balance
+      const prevBal = !isNaN(prevDeposit) && prevDeposit >= 0
+        ? prevDeposit
+        : (!isNaN(prevClosing) && prevClosing >= 0 ? prevClosing : prevCalculated);
+
+      const safeBal = prevBal >= 0 && prevBal < 50000 ? prevBal : 0;
       setLastBalance(String(safeBal));
+      setLastBalanceSource({
+        type: 'previous_report',
+        date: prev.date,
+        amount: safeBal,
+      });
     } else {
       const initBal =
-        office.initialBalance && Number(office.initialBalance) < 10000
+        office.initialBalance && Number(office.initialBalance) < 50000
           ? Math.max(0, Number(office.initialBalance))
           : 0;
       setLastBalance(String(initBal));
+      setLastBalanceSource({
+        type: 'initial_balance',
+        amount: initBal,
+      });
     }
   }, [selectedOfficeName, date, reports, postOffices, editingReport]);
 
@@ -761,6 +796,73 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
         </div>
       </div>
 
+      {/* Office Missing / Pending Dates In-App Notification Alert */}
+      {selectedOfficeName && pendingDatesForOffice.length > 0 && (
+        <div className="mb-6 bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-400 p-4 rounded-xl shadow-xs animate-in fade-in">
+          <div className="flex items-start space-x-3">
+            <div className="w-10 h-10 bg-amber-500 text-white rounded-lg flex items-center justify-center shrink-0 shadow-xs mt-0.5">
+              <AlertTriangle className="w-6 h-6 animate-pulse" />
+            </div>
+            <div className="flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-black text-sm text-amber-950 flex items-center gap-1.5">
+                  <span>نوٹیفیکیشن: {selectedOfficeName} کی {pendingDatesForOffice.length} یومیہ رپورٹس پینڈنگ (مسنگ) ہیں!</span>
+                </h4>
+                <span className="bg-amber-200 text-amber-950 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wide">
+                  {pendingDatesForOffice.length} Missing {pendingDatesForOffice.length === 1 ? 'Date' : 'Dates'}
+                </span>
+              </div>
+              <p className="text-xs text-amber-900 mt-1 font-medium leading-relaxed">
+                محترم انچارج! اس دفتر کی درج ذیل تاریخوں کی رپورٹ سسٹم میں ابھی تک موصول نہیں ہوئی۔ کسی بھی تاریخ پر کلک کریں تاکہ وہ تاریخ فوری منتخب ہو جائے اور آپ اس کی رپورٹ جمع کروا سکیں:
+              </p>
+
+              {/* Clickable Missing Dates Badges */}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {pendingDatesForOffice.map((pDate) => {
+                  const isSelected = pDate === date;
+                  return (
+                    <button
+                      key={pDate}
+                      type="button"
+                      onClick={() => {
+                        setDate(pDate);
+                        setCurrentStep(1);
+                      }}
+                      className={`text-xs font-bold px-3 py-1.5 rounded-lg border transition-all flex items-center space-x-1.5 cursor-pointer shadow-2xs ${
+                        isSelected
+                          ? 'bg-amber-700 text-white border-amber-800 ring-2 ring-amber-400 shadow-xs'
+                          : 'bg-white text-amber-950 border-amber-300 hover:bg-amber-100 hover:border-amber-400'
+                      }`}
+                      title={`کلک کریں اور ${formatDatePK(pDate)} کی رپورٹ جمع کروائیں`}
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                      <span>{formatDatePK(pDate)}</span>
+                      {isSelected && (
+                        <span className="text-[9px] bg-amber-900 text-white px-1.5 py-0.2 rounded font-black">
+                          منتخب
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedOfficeName && pendingDatesForOffice.length === 0 && !editingReport && (
+        <div className="mb-6 bg-emerald-50 border border-emerald-300 p-3 rounded-xl flex items-center justify-between text-xs text-emerald-900 shadow-2xs">
+          <div className="flex items-center space-x-2 font-bold">
+            <CheckCircle2 className="w-4 h-4 text-[#006633] shrink-0" />
+            <span>اس دفتر ({selectedOfficeName}) کی تمام سابقہ رپورٹس موصول ہو چکی ہیں — کوئی پینڈنگ رپورٹ نہیں ہے۔</span>
+          </div>
+          <span className="text-[10px] bg-emerald-100 text-[#006633] font-bold px-2 py-0.5 rounded font-mono">
+            All Up-to-Date
+          </span>
+        </div>
+      )}
+
       {/* ======================================================== */}
       {/* STEP 1: RECEIVED ARTICLES (وصول شدہ ڈاک اور اوپننگ بیلنس) */}
       {/* ======================================================== */}
@@ -782,18 +884,36 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
               </span>
             </div>
 
-            <div className="max-w-xs">
+            <div className="max-w-md">
               <input
                 type="number"
                 min="0"
                 placeholder="0"
                 value={lastBalance}
-                onChange={(e) => setLastBalance(e.target.value)}
+                onChange={(e) => {
+                  setLastBalance(e.target.value);
+                  setLastBalanceSource({ type: 'manual', amount: parseInt(e.target.value, 10) || 0 });
+                }}
                 className="w-full bg-white border border-amber-300 text-gray-900 text-base font-black rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-[#006633] font-mono"
               />
-              <p className="text-[10px] text-gray-500 mt-1 font-medium">
-                Auto-carried from previous day closing balance ({numLastBalance} articles).
-              </p>
+              {lastBalanceSource.type === 'previous_report' && lastBalanceSource.date && (
+                <div className="mt-2 p-2 bg-emerald-50 border border-emerald-300 rounded-lg text-[11px] text-emerald-900 font-semibold flex items-center space-x-1.5 shadow-2xs">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#006633] shrink-0" />
+                  <span>
+                    خودکار سابقہ بیلنس: گزشتہ رپورٹ تاریخ <strong>{formatDatePK(lastBalanceSource.date)}</strong> کا اختتامی ڈیپازٹ بیلنس (<strong>{lastBalanceSource.amount}</strong> آرٹیکلز) خودکار لوڈ ہو چکا ہے۔
+                  </span>
+                </div>
+              )}
+              {lastBalanceSource.type === 'initial_balance' && (
+                <p className="text-[10px] text-gray-500 mt-1 font-medium">
+                  اس دفتر کا ابتدائی اوپننگ ریکارڈ بیلنس ({numLastBalance} آرٹیکلز)۔
+                </p>
+              )}
+              {lastBalanceSource.type === 'manual' && (
+                <p className="text-[10px] text-amber-800 mt-1 font-medium">
+                  دستی ترمیم شدہ اوپننگ بیلنس ({numLastBalance} آرٹیکلز)۔
+                </p>
+              )}
             </div>
           </div>
 
@@ -856,14 +976,24 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
               })}
             </div>
 
-            {/* Total Available Articles Banner */}
-            <div className="mt-5 p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-emerald-900">
-                Total Available for Delivery (کل قابلِ ترسیل ڈاک = Last Bal {numLastBalance} + Received {totalReceivedToday})
-              </span>
-              <span className="text-base font-black text-[#006633] font-mono">
-                {formatNumber(totalAvailableArticles)} Articles
-              </span>
+            {/* Total Available Articles Banner with Explicit Formula */}
+            <div className="mt-5 p-4 bg-emerald-50 border-2 border-emerald-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
+              <div>
+                <span className="font-extrabold text-emerald-950 block text-sm">
+                  کل قابلِ ترسیل ڈاک (Total Available for Delivery)
+                </span>
+                <span className="text-emerald-800 text-[11px] font-medium">
+                  فارمولا: سابقہ بقایا ({numLastBalance}) + آج موصول شدہ ڈاک ({totalReceivedToday}) = <strong>{totalAvailableArticles}</strong> آرٹیکلز کل دستیاب
+                </span>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-xl font-black text-[#006633] font-mono block">
+                  {formatNumber(totalAvailableArticles)} Articles
+                </span>
+                <span className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider">
+                  Total in custody
+                </span>
+              </div>
             </div>
           </div>
 
@@ -966,21 +1096,26 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
               })}
             </div>
 
-            {/* Summary Progress Card */}
-            <div className="mt-5 p-4 bg-gray-50 border border-gray-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div>
-                <span className="font-extrabold text-gray-800 block">Overall Delivery Performance:</span>
-                <span className="text-gray-500">
-                  {formatNumber(totalDelivered)} delivered out of {formatNumber(totalAvailableArticles)} available articles.
+            {/* Summary Progress Card with Real-time Deduction */}
+            <div className="mt-5 p-4 bg-emerald-50 border-2 border-emerald-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
+              <div className="space-y-1">
+                <span className="font-black text-emerald-950 block text-sm">
+                  ترسیل کی فوری کٹوتی و پیش رفت (Real-time Delivery Deductions)
                 </span>
+                <p className="text-emerald-900 font-medium text-xs">
+                  کل دستیاب ڈاک ({totalAvailableArticles}) - ترسیل شدہ ڈاک ({totalDelivered}) = <strong className="text-[#006633] text-sm">{Math.max(0, totalAvailableArticles - totalDelivered)}</strong> آرٹیکلز غیر تقسیم شدہ باقی
+                </p>
+                <p className="text-[11px] text-emerald-700">
+                  (نوٹ: اگلے مرحلے میں واپسی اور مس سینٹ آرٹیکلز بھی منہا ہو کر حتمی اختتامی ڈیپازٹ بنائیں گے)
+                </p>
               </div>
-              <div className="flex items-center space-x-2">
-                <span className="font-mono font-bold text-gray-600">
-                  Pending: {Math.max(0, totalAvailableArticles - totalDelivered)} articles
-                </span>
-                <span className="bg-[#006633] text-white px-2.5 py-1 rounded text-xs font-mono font-black">
-                  {deliveryRate}%
-                </span>
+              <div className="flex items-center space-x-3 shrink-0">
+                <div className="text-right">
+                  <span className="text-[10px] text-gray-500 uppercase font-bold block">Delivery Rate</span>
+                  <span className="bg-[#006633] text-white px-3 py-1.5 rounded-lg text-sm font-mono font-black shadow-xs">
+                    {deliveryRate}%
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -1032,6 +1167,38 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
             <p className="text-[11px] text-gray-500 mb-4">
               (غیر تقسیم شدہ / ڈیپازٹ آرٹیکلز کا حساب خودکار لگایا گیا ہے)
             </p>
+
+            {/* 5-Box Live Calculation Formula Card */}
+            <div className="p-4 bg-amber-50/80 border border-amber-300 rounded-xl mb-4 text-xs">
+              <span className="font-black text-amber-950 text-sm block mb-1">
+                حتمی ڈیپازٹ بیلنس فارمولا (Accurate Balance & Deposit Formula):
+              </span>
+              <p className="text-[11px] text-amber-800 mb-2">
+                جب ترسیل، واپسی اور مس سینٹ کے فگرز درج کیے جائیں تو وہ کل دستیاب ڈاک میں سے کٹوتی ہو کر باقی ڈیپازٹ بنتے ہیں:
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 my-2 text-center font-mono">
+                <div className="p-2.5 bg-white rounded-lg border border-gray-300 shadow-2xs">
+                  <span className="text-[10px] text-gray-500 block font-bold">1. کل دستیاب</span>
+                  <span className="font-extrabold text-gray-900 text-sm">{totalAvailableArticles}</span>
+                </div>
+                <div className="p-2.5 bg-white rounded-lg border border-emerald-300 shadow-2xs">
+                  <span className="text-[10px] text-emerald-700 block font-bold">2. منفی ترسیل</span>
+                  <span className="font-extrabold text-emerald-800 text-sm">-{totalDelivered}</span>
+                </div>
+                <div className="p-2.5 bg-white rounded-lg border border-red-300 shadow-2xs">
+                  <span className="text-[10px] text-red-700 block font-bold">3. منفی واپسی</span>
+                  <span className="font-extrabold text-red-800 text-sm">-{numReturned}</span>
+                </div>
+                <div className="p-2.5 bg-white rounded-lg border border-amber-300 shadow-2xs">
+                  <span className="text-[10px] text-amber-700 block font-bold">4. منفی مس سینٹ</span>
+                  <span className="font-extrabold text-amber-800 text-sm">-{numMissent}</span>
+                </div>
+                <div className="p-2.5 bg-blue-100 rounded-lg border border-blue-400 shadow-2xs">
+                  <span className="text-[10px] text-blue-900 block font-black">5. باقی ڈیپازٹ</span>
+                  <span className="font-black text-blue-900 text-base">{autoDepositValue}</span>
+                </div>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
               {/* Returned to Sender */}
@@ -1096,20 +1263,23 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
           </div>
 
           {/* Closing Balance Summary Banner */}
-          <div className="bg-[#00401A] text-white p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="bg-[#00401A] text-white p-5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md border border-emerald-700">
             <div>
-              <span className="text-[10px] uppercase font-bold text-emerald-200 tracking-wider block">
-                Calculated Closing Balance
+              <span className="text-[10px] uppercase font-bold text-yellow-300 tracking-wider block">
+                حتمی اختتامی بیلنس / ڈیپازٹ (Closing Balance Forwarded to Next Date)
               </span>
-              <p className="text-xs text-white/90 font-medium">
-                Closing = Last Bal ({numLastBalance}) + Rec ({totalReceivedToday}) - Del ({totalDelivered}) - Ret ({numReturned}) - Miss ({numMissent}) - Dep ({numDeposit})
+              <p className="text-xs text-white/95 font-medium mt-1">
+                کل دستیاب ({totalAvailableArticles}) - ترسیل ({totalDelivered}) - واپسی ({numReturned}) - مس سینٹ ({numMissent}) = <strong>{numDeposit} آرٹیکلز</strong>
+              </p>
+              <p className="text-[11px] text-emerald-200 mt-0.5">
+                ✓ یہ {numDeposit} آرٹیکلز اگلے ورکنگ ڈے کی رپورٹ میں خودکار طور پر بطور "سابقہ بقایا" اوپننگ بیلنس ظاہر ہوں گے۔
               </p>
             </div>
-            <div className="text-right">
-              <span className="text-2xl font-black font-mono text-yellow-300">
-                {formatNumber(calculatedClosingBal)}
+            <div className="text-right shrink-0">
+              <span className="text-3xl font-black font-mono text-yellow-300">
+                {formatNumber(numDeposit)}
               </span>
-              <span className="text-[10px] text-emerald-200 block uppercase">Articles Balance</span>
+              <span className="text-[10px] text-emerald-200 block uppercase font-bold">Closing Articles</span>
             </div>
           </div>
 
