@@ -147,13 +147,14 @@ export const ReportsList: React.FC<ReportsListProps> = ({
   // Role Filtering: Post Office users only see their own office reports if restricted
   const userOffice = currentUser?.role === 'POST_OFFICE' ? currentUser.officeName : '';
 
-  // Extract all unique office names for dropdown
+  // Extract all unique office names strictly from portal-registered Post Offices
   const officeOptions = useMemo(() => {
     const names = new Set<string>();
     validOffices.forEach((p) => names.add(p.name));
-    validReports.forEach((r) => names.add(r.officeName));
-    return Array.from(names).sort();
-  }, [validOffices, validReports]);
+    return Array.from(names).sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+    );
+  }, [validOffices]);
 
   // Build the comprehensive Daily Postman Article Report Data for the active date or date range
   const rawReportData: DailyPostmanArticleReportData = useMemo(() => {

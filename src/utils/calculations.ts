@@ -865,6 +865,32 @@ export function isInvalidPostOfficeName(rawName: any): boolean {
     'user',
     'username',
     'password',
+    'test',
+    'testpo',
+    'testoffice',
+    'testpostoffice',
+    'dummy',
+    'dummypo',
+    'dummyoffice',
+    'dummypostoffice',
+    'sample',
+    'samplepo',
+    'sampleoffice',
+    'samplepostoffice',
+    'example',
+    'examplepo',
+    'placeholder',
+    'na',
+    'none',
+    'null',
+    'undefined',
+    'unknown',
+    'selectpostoffice',
+    'selectoffice',
+    'alloffices',
+    'allpostoffices',
+    'office',
+    'total',
   ]);
 
   if (exactHeaders.has(n)) {
@@ -932,7 +958,7 @@ export function cleanAndFilterPostOffices(offices: PostOffice[]): PostOffice[] {
       pm = 'Postmaster';
     }
 
-    // 4. Check if Mobile is a header string
+    // 4. Check if Mobile is a header string (do not inject dummy phone numbers)
     if (
       !mob ||
       mob.toLowerCase().includes('mobile') ||
@@ -941,7 +967,7 @@ export function cleanAndFilterPostOffices(offices: PostOffice[]): PostOffice[] {
       mob.toLowerCase().includes('number') ||
       isInvalidPostOfficeName(mob)
     ) {
-      mob = '03001234567';
+      mob = '';
     }
 
     // Deduplicate by normalized office name (ignoring dots, spaces, case)

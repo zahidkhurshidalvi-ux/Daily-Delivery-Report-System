@@ -30,7 +30,10 @@ export function getPostOfficeDocId(office: PostOffice | { id?: string; name: str
  * Subscribe to Realtime Post Offices across all devices
  */
 export function subscribeToPostOffices(
-  onUpdate: (offices: PostOffice[]) => void,
+  onUpdate: (
+    offices: PostOffice[],
+    meta?: { fromCache: boolean; hasPendingWrites: boolean }
+  ) => void,
   onError?: (err: any) => void
 ) {
   const colRef = collection(db, POST_OFFICES_COL);
@@ -52,7 +55,10 @@ export function subscribeToPostOffices(
           });
         }
       });
-      onUpdate(cleanAndFilterPostOffices(offices));
+      onUpdate(cleanAndFilterPostOffices(offices), {
+        fromCache: snapshot.metadata.fromCache,
+        hasPendingWrites: snapshot.metadata.hasPendingWrites,
+      });
     },
     (error) => {
       console.warn('Realtime Post Offices listener notice (offline or sync delay):', error);
@@ -206,26 +212,80 @@ export async function deletePostOfficeFromCloud(officeId: string): Promise<void>
 export async function syncAllOfficesToCloud(offices: PostOffice[]): Promise<void> {
   if (!offices || offices.length === 0) return;
   try {
-    const batch = writeBatch(db);
-    offices.forEach((po) => {
-      const docId = getPostOfficeDocId(po);
-      const docRef = doc(db, POST_OFFICES_COL, docId);
-      batch.set(
-        docRef,
-        {
-          id: docId,
-          name: po.name,
-          postmasterName: po.postmasterName || 'Postmaster',
-          mobileNumber: po.mobileNumber || '',
-          status: po.status || 'ACTIVE',
-          initialBalance: Number(po.initialBalance) || 0,
-          postmen: Array.isArray(po.postmen) ? po.postmen : [],
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < offices.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = offices.slice(i, i + CHUNK_SIZE);
+      chunk.forEach((po) => {
+        const docId = getPostOfficeDocId(po);
+        const docRef = doc(db, POST_OFFICES_COL, docId);
+        batch.set(
+          docRef,
+          {
+            id: docId,
+            name: po.name,
+            postmasterName: po.postmasterName || 'Postmaster',
+            mobileNumber: po.mobileNumber || '',
+            status: po.status || 'ACTIVE',
+            initialBalance: Number(po.initialBalance) || 0,
+            postmen: Array.isArray(po.postmen) ? po.postmen : [],
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, POST_OFFICES_COL);
+  }
+}
+
+/**
+ * Authoritatively replace all Post Offices in Cloud Firestore.
+ * Deletes any existing documents that are not present in the provided list.
+ */
+export async function replaceAllOfficesInCloud(offices: PostOffice[]): Promise<void> {
+  try {
+    const colRef = collection(db, POST_OFFICES_COL);
+    const existingSnap = await getDocs(colRef);
+    const targetIds = new Set(offices.map((po) => getPostOfficeDocId(po)));
+
+    const ops: Array<{ type: 'delete' | 'set'; docId: string; po?: PostOffice }> = [];
+
+    existingSnap.forEach((docSnap) => {
+      if (!targetIds.has(docSnap.id)) {
+        ops.push({ type: 'delete', docId: docSnap.id });
+      }
     });
-    await batch.commit();
+
+    offices.forEach((po) => {
+      ops.push({ type: 'set', docId: getPostOfficeDocId(po), po });
+    });
+
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = ops.slice(i, i + CHUNK_SIZE);
+      chunk.forEach((op) => {
+        const docRef = doc(db, POST_OFFICES_COL, op.docId);
+        if (op.type === 'delete') {
+          batch.delete(docRef);
+        } else if (op.po) {
+          batch.set(docRef, {
+            id: op.docId,
+            name: op.po.name,
+            postmasterName: op.po.postmasterName || 'Postmaster',
+            mobileNumber: op.po.mobileNumber || '',
+            status: op.po.status || 'ACTIVE',
+            initialBalance: Number(op.po.initialBalance) || 0,
+            postmen: Array.isArray(op.po.postmen) ? op.po.postmen : [],
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      });
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, POST_OFFICES_COL);
   }

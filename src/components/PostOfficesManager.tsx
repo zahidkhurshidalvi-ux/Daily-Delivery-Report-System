@@ -11,7 +11,6 @@ import {
   User as UserIcon,
   Upload,
   Download,
-  RotateCcw,
   AlertTriangle,
   FileSpreadsheet,
   Check,
@@ -73,7 +72,6 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
   const [bulkTextInput, setBulkTextInput] = useState('');
   const [bulkMode, setBulkMode] = useState<'replace' | 'append'>('replace');
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
-  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [importSuccessMsg, setImportSuccessMsg] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -99,7 +97,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
     setEditingOffice(null);
     setName('');
     setPostmasterName('');
-    setMobileNumber('03001234567');
+    setMobileNumber('');
     setInitialBalance(0);
     setIsModalOpen(true);
   };
@@ -122,7 +120,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
       id: editingOffice ? editingOffice.id : `po-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       name: cleanName,
       postmasterName: postmasterName.trim() || 'Postmaster',
-      mobileNumber: mobileNumber.trim() || '03000000000',
+      mobileNumber: mobileNumber.trim(),
       status: editingOffice ? editingOffice.status : 'ACTIVE',
       initialBalance: Number(initialBalance) || 0,
       postmen: editingOffice?.postmen || [],
@@ -276,7 +274,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
           id: `po-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
           name: poName,
           postmasterName: isInvalidPostOfficeName(poMaster) ? 'Postmaster' : poMaster,
-          mobileNumber: poMobile.toLowerCase().includes('mobile') || !poMobile ? `030012345${String(idx + 1).padStart(2, '0')}` : poMobile,
+          mobileNumber: poMobile.toLowerCase().includes('mobile') ? '' : poMobile,
           status: 'ACTIVE',
           initialBalance: 0,
         });
@@ -401,15 +399,6 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
           <span>Alphabetical A-Z Ordering is automatically applied to all portals & dropdowns.</span>
         </div>
         <div className="flex items-center space-x-2">
-          {onResetDefaultOffices && (
-            <button
-              onClick={() => setIsResetModalOpen(true)}
-              className="text-gray-600 hover:text-gray-900 bg-white hover:bg-gray-100 border border-gray-300 px-2.5 py-1 rounded text-[11px] font-semibold flex items-center space-x-1"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset Standard 30 Offices</span>
-            </button>
-          )}
           {onClearAllOffices && postOffices.length > 0 && (
             <button
               onClick={() => setIsClearAllModalOpen(true)}
@@ -430,7 +419,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
             <h3 className="text-sm font-bold text-gray-800">No Post Offices Found</h3>
             <p className="text-xs text-gray-500 max-w-md mx-auto mt-1 mb-4">
               {postOffices.length === 0
-                ? 'Your master directory is currently empty. Add your exact offices or click Bulk Import to paste your 40 offices list.'
+                ? 'Your master directory is currently empty. Add your exact offices or click Bulk Import to paste your post offices list.'
                 : 'No offices matched your search query.'}
             </p>
             <div className="flex items-center justify-center space-x-2">
@@ -574,7 +563,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
                     rows={8}
                     value={bulkTextInput}
                     onChange={(e) => setBulkTextInput(e.target.value)}
-                    placeholder={`Gujranwala GPO, 03001234501, Postmaster\nDaska GPO, 03001234502\nSambrial PO\nWazirabad GPO\nKamoke PO\nSialkot GPO`}
+                    placeholder={`Ahmad Nagar, 923087450356, M. Rafi\nAli Pur Chatta, 923006497196, Faisal\nWazirabad HPO, 923054909546, Ghulam Abbass`}
                     className="w-full bg-gray-50 border border-gray-300 font-mono text-[11px] text-gray-900 rounded-lg p-3 focus:bg-white focus:ring-2 focus:ring-[#006633] focus:outline-none"
                   />
                   <p className="text-[11px] text-gray-500 mt-1">
@@ -634,47 +623,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
         </div>
       )}
 
-      {/* Reset Confirmation Modal */}
-      {isResetModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-lg w-full max-w-sm p-6 shadow-xl text-xs">
-            <div className="flex items-center space-x-3 text-amber-600 mb-3">
-              <div className="w-10 h-10 bg-amber-100 rounded-full flex items-center justify-center">
-                <RotateCcw className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-extrabold text-gray-900 tracking-tight">Reset Post Offices</h3>
-                <p className="text-[11px] text-gray-500 font-medium">Reset to standard Gujranwala Division directory</p>
-              </div>
-            </div>
-
-            <p className="text-gray-700 font-medium mb-5 bg-gray-50 p-3 rounded border border-gray-200">
-              This will restore the default 30 Gujranwala Division post offices directory.
-            </p>
-
-            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-200">
-              <button
-                type="button"
-                onClick={() => setIsResetModalOpen(false)}
-                className="px-3.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-md border border-gray-300"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (onResetDefaultOffices) onResetDefaultOffices();
-                  setIsResetModalOpen(false);
-                }}
-                className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-md shadow-xs flex items-center space-x-1"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Confirm Reset</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Reset Modal removed — only user-entered portal offices are maintained */}
 
       {/* Clear All Confirmation Modal */}
       {isClearAllModalOpen && (
@@ -775,7 +724,7 @@ export const PostOfficesManager: React.FC<PostOfficesManagerProps> = ({
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Daska GPO"
+                  placeholder="e.g. Ahmad Nagar"
                   required
                   className="w-full bg-white border border-gray-300 text-gray-900 rounded-md p-2 focus:ring-1 focus:ring-[#006633] focus:outline-none font-medium"
                 />

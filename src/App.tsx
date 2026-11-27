@@ -26,6 +26,7 @@ import {
   savePostOfficeToCloud,
   deletePostOfficeFromCloud,
   syncAllOfficesToCloud,
+  replaceAllOfficesInCloud,
   saveDailyReportToCloud,
   deleteDailyReportFromCloud,
   saveAppConfigToCloud,
@@ -244,14 +245,17 @@ export default function App() {
   useEffect(() => {
 
     const unsubOffices = subscribeToPostOffices(
-      (cloudOffices) => {
-        if (cloudOffices && cloudOffices.length > 0) {
-          const merged = mergeOfficesPreservingData(postOfficesRef.current, cleanAndFilterPostOffices(cloudOffices));
-          setPostOffices(merged);
-          setLastRefreshedAt(new Date());
-        } else if (postOfficesRef.current.length > 0) {
-          syncAllOfficesToCloud(postOfficesRef.current);
+      (cloudOffices, meta) => {
+        // If offline with an empty cache while localStorage still has user offices, keep current list until online
+        if (meta?.fromCache && (!cloudOffices || cloudOffices.length === 0) && postOfficesRef.current.length > 0) {
+          return;
         }
+        // Firestore is the authoritative source of truth — never resurrect deleted/dummy offices from localStorage
+        const cleanCloud = cleanAndFilterPostOffices(cloudOffices || []);
+        setPostOffices(cleanCloud);
+        postOfficesRef.current = cleanCloud;
+        safeStorage.setItem('pakpost_offices', JSON.stringify(cleanCloud));
+        setLastRefreshedAt(new Date());
       },
       (err) => {
         console.warn('Realtime cloud offices subscription:', err);
@@ -485,7 +489,7 @@ export default function App() {
     await savePostOfficeToCloud(officeToPersist);
   };
 
-  const handleToggleOfficeStatus = (officeId: string) => {
+  const handleToggleOfficeStatus = async (officeId: string) => {
     const target = postOffices.find((p) => p.id === officeId);
     if (!target) return;
     const newStatus = target.status === 'ACTIVE' ? ('INACTIVE' as const) : ('ACTIVE' as const);
@@ -493,46 +497,85 @@ export default function App() {
     const updated = postOffices.map((p) => (p.id === officeId ? updatedOffice : p));
     const cleaned = cleanAndFilterPostOffices(updated);
     setPostOffices(cleaned);
-    savePostOfficeToCloud(updatedOffice);
+    postOfficesRef.current = cleaned;
+    safeStorage.setItem('pakpost_offices', JSON.stringify(cleaned));
+    await savePostOfficeToCloud(updatedOffice);
     logAction('MASTER_STATUS_TOGGLE', `Toggled office status for ${target.name} to ${newStatus}`);
   };
 
-  const handleDeleteOffice = (officeId: string) => {
+  const handleDeleteOffice = async (officeId: string) => {
     const target = postOffices.find((p) => p.id === officeId);
     const updated = postOffices.filter((p) => p.id !== officeId);
     const cleaned = cleanAndFilterPostOffices(updated);
     setPostOffices(cleaned);
-    deletePostOfficeFromCloud(officeId);
+    postOfficesRef.current = cleaned;
+    safeStorage.setItem('pakpost_offices', JSON.stringify(cleaned));
+    await deletePostOfficeFromCloud(officeId);
     logAction('MASTER_OFFICE_DELETE', `Deleted post office: ${target?.name || officeId}`, 'WARNING');
   };
 
-  const handleBulkImportOffices = (imported: PostOffice[], replaceExisting: boolean) => {
+  const handleBulkImportOffices = async (imported: PostOffice[], replaceExisting: boolean) => {
     const validImported = cleanAndFilterPostOffices(imported);
-    let combined: PostOffice[];
+    let cleaned: PostOffice[];
+
     if (replaceExisting) {
-      combined = mergeOfficesPreservingData(postOffices, validImported);
+      // Strictly replace directory with ONLY the imported list, preserving matched postmen/IDs only for offices in validImported
+      const currentMap = new Map<string, PostOffice>();
+      postOffices.forEach((po) => {
+        const key = (po.name || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+        if (key) currentMap.set(key, po);
+      });
+      const replacedList = validImported.map((inc) => {
+        const key = (inc.name || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+        const existing = key ? currentMap.get(key) : undefined;
+        if (existing) {
+          return {
+            ...inc,
+            id: existing.id || inc.id,
+            mobileNumber: (inc.mobileNumber && inc.mobileNumber.trim()) || existing.mobileNumber || '',
+            postmasterName:
+              inc.postmasterName && inc.postmasterName !== 'Postmaster'
+                ? inc.postmasterName
+                : existing.postmasterName || 'Postmaster',
+            status: inc.status || existing.status || 'ACTIVE',
+            initialBalance:
+              typeof inc.initialBalance === 'number' && inc.initialBalance > 0
+                ? inc.initialBalance
+                : existing.initialBalance || 0,
+            postmen:
+              Array.isArray(inc.postmen) && inc.postmen.length > 0
+                ? mergePostmenLists(existing.postmen, inc.postmen)
+                : existing.postmen || [],
+          };
+        }
+        return inc;
+      });
+      cleaned = cleanAndFilterPostOffices(replacedList);
+      setPostOffices(cleaned);
+      postOfficesRef.current = cleaned;
+      safeStorage.setItem('pakpost_offices', JSON.stringify(cleaned));
+      await replaceAllOfficesInCloud(cleaned);
     } else {
-      combined = mergeOfficesPreservingData(postOffices, validImported);
+      const combined = mergeOfficesPreservingData(postOffices, validImported);
+      cleaned = cleanAndFilterPostOffices(combined);
+      setPostOffices(cleaned);
+      postOfficesRef.current = cleaned;
+      safeStorage.setItem('pakpost_offices', JSON.stringify(cleaned));
+      await syncAllOfficesToCloud(cleaned);
     }
-    const cleaned = cleanAndFilterPostOffices(combined);
-    setPostOffices(cleaned);
-    syncAllOfficesToCloud(cleaned);
+
     logAction(
       'MASTER_OFFICE_BULK_IMPORT',
-      `Imported ${validImported.length} offices (${replaceExisting ? 'Updated existing' : 'Appended'}) with preserved contact details.`
+      `Imported ${validImported.length} offices (${replaceExisting ? 'Replaced existing directory' : 'Appended to directory'}).`
     );
   };
 
-  const handleClearAllOffices = () => {
-    postOffices.forEach((po) => deletePostOfficeFromCloud(po.id));
+  const handleClearAllOffices = async () => {
     setPostOffices([]);
+    postOfficesRef.current = [];
+    safeStorage.setItem('pakpost_offices', JSON.stringify([]));
+    await replaceAllOfficesInCloud([]);
     logAction('MASTER_OFFICE_CLEAR_ALL', 'Cleared all post offices from master directory', 'WARNING');
-  };
-
-  const handleResetDefaultOffices = () => {
-    setPostOffices([...INITIAL_POST_OFFICES]);
-    syncAllOfficesToCloud(INITIAL_POST_OFFICES);
-    logAction('MASTER_OFFICE_RESET', 'Reset post offices to defaults');
   };
 
   // Password Update
@@ -734,7 +777,6 @@ export default function App() {
               onToggleStatus={handleToggleOfficeStatus}
               onBulkImportOffices={handleBulkImportOffices}
               onClearAllOffices={handleClearAllOffices}
-              onResetDefaultOffices={handleResetDefaultOffices}
             />
           )}
 

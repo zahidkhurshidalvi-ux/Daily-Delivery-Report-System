@@ -384,20 +384,20 @@ export const smartParseOfficeRow = (
     const createdCol = colMap.createddate ?? colMap.created ?? colMap.addeddate ?? colMap.startdate ?? colMap.activefrom;
 
     let rawPm = pmCol !== undefined && row[pmCol] ? String(row[pmCol]).trim() : 'Postmaster';
-    let rawMob = mobCol !== undefined && row[mobCol] ? String(row[mobCol]).trim() : '03001234567';
+    let rawMob = mobCol !== undefined && row[mobCol] ? String(row[mobCol]).trim() : '';
     let rawBal = balCol !== undefined ? Number(row[balCol]) || 0 : 0;
     let rawCreated = createdCol !== undefined && row[createdCol] ? normalizeDateToIso(String(row[createdCol])) || undefined : undefined;
 
     // If balance was mistakenly mapped to a phone number
     if (rawBal >= 10000) {
-      if (rawMob === '03001234567') {
+      if (!rawMob || rawMob === '03001234567') {
         rawMob = '0' + String(rawBal);
       }
       rawBal = 0;
     }
 
     if (isPhone(rawPm)) {
-      if (rawMob === '03001234567') rawMob = rawPm;
+      if (!rawMob || rawMob === '03001234567') rawMob = rawPm;
       rawPm = 'Postmaster';
     }
 
@@ -405,7 +405,7 @@ export const smartParseOfficeRow = (
       id: idCol !== undefined && row[idCol] && !isInvalidPostOfficeName(row[idCol]) ? String(row[idCol]) : `po-${rowIndex + 1}`,
       name,
       postmasterName: isInvalidPostOfficeName(rawPm) ? 'Postmaster' : rawPm,
-      mobileNumber: String(rawMob || '').toLowerCase().includes('mobile') || String(rawMob || '').toLowerCase().includes('phone') ? '03001234567' : rawMob,
+      mobileNumber: String(rawMob || '').toLowerCase().includes('mobile') || String(rawMob || '').toLowerCase().includes('phone') ? '' : rawMob,
       status: statusCol !== undefined && String(row[statusCol]).toUpperCase().includes('INACTIVE') ? 'INACTIVE' : 'ACTIVE',
       initialBalance: rawBal >= 0 && rawBal < 10000 ? rawBal : 0,
       createdDate: rawCreated,
@@ -418,15 +418,15 @@ export const smartParseOfficeRow = (
     const name = String(row[2]).trim();
     if (!isInvalidPostOfficeName(name)) {
       let rawPm = row[3] ? String(row[3]).trim() : 'Postmaster';
-      let rawMob = row[4] ? String(row[4]).trim() : '03001234567';
+      let rawMob = row[4] ? String(row[4]).trim() : '';
       let rawBal = Number(row[6]) || 0;
 
       if (isPhone(rawPm)) {
-        if (rawMob === '03001234567') rawMob = rawPm;
+        if (!rawMob || rawMob === '03001234567') rawMob = rawPm;
         rawPm = 'Postmaster';
       }
       if (rawBal >= 10000) {
-        if (rawMob === '03001234567') rawMob = '0' + String(rawBal);
+        if (!rawMob || rawMob === '03001234567') rawMob = '0' + String(rawBal);
         rawBal = 0;
       }
 
@@ -434,7 +434,7 @@ export const smartParseOfficeRow = (
         id: row[1] && !isInvalidPostOfficeName(row[1]) ? String(row[1]) : `po-${rowIndex + 1}`,
         name,
         postmasterName: isInvalidPostOfficeName(rawPm) ? 'Postmaster' : rawPm,
-        mobileNumber: String(rawMob || '').toLowerCase().includes('mobile') ? '03001234567' : rawMob,
+        mobileNumber: String(rawMob || '').toLowerCase().includes('mobile') ? '' : rawMob,
         status: String(row[5] || '').toUpperCase().includes('INACTIVE') ? 'INACTIVE' : 'ACTIVE',
         initialBalance: rawBal >= 0 && rawBal < 10000 ? rawBal : 0,
       };
@@ -446,7 +446,7 @@ export const smartParseOfficeRow = (
     const name = String(row[1]).trim();
     if (!isInvalidPostOfficeName(name)) {
       let rawPm = 'Postmaster';
-      let rawMob = '03001234567';
+      let rawMob = '';
 
       if (row[2]) {
         const val2 = String(row[2]).trim();
@@ -479,7 +479,7 @@ export const smartParseOfficeRow = (
     const name = String(row[0]).trim();
     if (!isInvalidPostOfficeName(name)) {
       let rawPm = 'Postmaster';
-      let rawMob = '03001234567';
+      let rawMob = '';
       let rawBal = 0;
 
       if (row[1]) {
@@ -507,7 +507,7 @@ export const smartParseOfficeRow = (
         id: `po-${rowIndex + 1}`,
         name,
         postmasterName: isInvalidPostOfficeName(rawPm) ? 'Postmaster' : rawPm,
-        mobileNumber: String(rawMob || '').toLowerCase().includes('mobile') ? '03001234567' : rawMob,
+        mobileNumber: String(rawMob || '').toLowerCase().includes('mobile') ? '' : rawMob,
         status: String(row[3] || '').toUpperCase().includes('INACTIVE') ? 'INACTIVE' : 'ACTIVE',
         initialBalance: rawBal,
       };
@@ -806,7 +806,7 @@ export const rowToOffice = (row: any[]): PostOffice | null => {
   if (isInvalidPostOfficeName(name)) return null;
 
   let pm = row[3] ? String(row[3]).trim() : 'Postmaster';
-  let mob = row[4] ? String(row[4]).trim() : '03001234567';
+  let mob = row[4] ? String(row[4]).trim() : '';
   let bal = Number(row[6]) || 0;
 
   if (bal >= 10000) {
@@ -823,7 +823,7 @@ export const rowToOffice = (row: any[]): PostOffice | null => {
     id: row[1] ? String(row[1]) : `po-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
     name,
     postmasterName: isInvalidPostOfficeName(pm) ? 'Postmaster' : pm,
-    mobileNumber: String(mob || '').toLowerCase().includes('mobile') ? '03001234567' : mob,
+    mobileNumber: String(mob || '').toLowerCase().includes('mobile') ? '' : mob,
     status: String(row[5]).toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     initialBalance: bal >= 0 && bal < 10000 ? bal : 0,
     createdDate,
@@ -1334,33 +1334,7 @@ export const fetchFullDatabaseFromGoogleSheet = async (
     }
   });
 
-  // If Post Offices sheet was empty or missing, auto-extract all unique post offices from the delivery reports!
-  if (postOffices.length === 0 && reports.length > 0) {
-    const officeMap = new Map<string, { pm: string; lastClose: number }>();
-    reports.forEach((r) => {
-      if (r.officeName) {
-        officeMap.set(r.officeName, {
-          pm: r.postmasterName || 'Postmaster',
-          lastClose: r.closingBalance || 0,
-        });
-      }
-    });
-
-    let idx = 1;
-    officeMap.forEach((val, name) => {
-      postOffices.push({
-        id: `po-${idx}`,
-        name,
-        postmasterName: val.pm,
-        mobileNumber: '03001234567',
-        status: 'ACTIVE',
-        initialBalance: val.lastClose,
-      });
-      idx++;
-    });
-  }
-
-  // Sort post offices alphabetically A-Z
+  // Sort post offices alphabetically A-Z (never auto-extract office names from reports)
   postOffices = [...postOffices].sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
   );
@@ -1884,7 +1858,7 @@ function fetchAllDatabaseFromSheets() {
       if (!name || name.toLowerCase().indexOf("postofficename") !== -1 || name.toLowerCase().indexOf("pakistanpost") !== -1) continue;
 
       var pm = colMap.postmaster !== undefined ? row[colMap.postmaster] : (colMap.incharge !== undefined ? row[colMap.incharge] : (row[3] || row[1] || "Postmaster"));
-      var mob = colMap.mobile !== undefined ? row[colMap.mobile] : (colMap.phone !== undefined ? row[colMap.phone] : (colMap.whatsapp !== undefined ? row[colMap.whatsapp] : (row[4] || row[2] || "03001234567")));
+      var mob = colMap.mobile !== undefined ? row[colMap.mobile] : (colMap.phone !== undefined ? row[colMap.phone] : (colMap.whatsapp !== undefined ? row[colMap.whatsapp] : (row[4] || row[2] || "")));
       var status = colMap.status !== undefined ? row[colMap.status] : (row[5] || row[3] || "ACTIVE");
       var bal = colMap.initialbalance !== undefined ? row[colMap.initialbalance] : (colMap.balance !== undefined ? row[colMap.balance] : (row[6] || row[4] || 0));
 
@@ -1892,7 +1866,7 @@ function fetchAllDatabaseFromSheets() {
         id: "po-" + (result.postOffices.length + 1),
         name: name,
         postmasterName: String(pm || "Postmaster").trim(),
-        mobileNumber: String(mob || "03001234567").trim(),
+        mobileNumber: String(mob || "").trim(),
         status: String(status).toUpperCase().indexOf("INACTIVE") !== -1 ? "INACTIVE" : "ACTIVE",
         initialBalance: Number(bal) || 0
       });
@@ -1955,24 +1929,7 @@ function fetchAllDatabaseFromSheets() {
     }
   }
 
-  // 3. Auto-populate post offices from reports if none found
-  if (result.postOffices.length === 0 && result.reports.length > 0) {
-    var seen = {};
-    for (var p = 0; p < result.reports.length; p++) {
-      var repItem = result.reports[p];
-      if (repItem.officeName && !seen[repItem.officeName]) {
-        seen[repItem.officeName] = true;
-        result.postOffices.push({
-          id: "po-" + (result.postOffices.length + 1),
-          name: repItem.officeName,
-          postmasterName: repItem.postmasterName || "Postmaster",
-          mobileNumber: "03001234567",
-          status: "ACTIVE",
-          initialBalance: repItem.closingBalance || 0
-        });
-      }
-    }
-  }
+  // 3. Do NOT auto-populate post offices from reports (use strictly portal/sheet Post_Offices list)
 
   // 4. Users & Passwords
   var uSheet = findSheetBySynonyms(["System_Users", "Users", "Passwords", "SystemUsers", "Logins", "Accounts"]);
