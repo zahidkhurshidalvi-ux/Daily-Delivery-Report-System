@@ -189,6 +189,11 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
   // Deep Preview Modal State
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
 
+  // Validation Attempt Flags per Step (highlights any blank mandatory fields)
+  const [step1Attempted, setStep1Attempted] = useState(false);
+  const [step2Attempted, setStep2Attempted] = useState(false);
+  const [step3Attempted, setStep3Attempted] = useState(false);
+
   // Submission Status
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -363,55 +368,130 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
     numDeposit
   );
 
-  // Category handlers
+  // Strict non-negative whole-number check (blank strings are NOT allowed — user must type 0)
+  const isValidWholeNumberInput = (raw: string | undefined | null): boolean => {
+    if (raw === undefined || raw === null) return false;
+    const trimmed = String(raw).trim();
+    if (trimmed === '') return false;
+    return /^\d+$/.test(trimmed);
+  };
+
+  const isStep1Complete = useMemo(() => {
+    if (!selectedOffice || !date || isSunday(date) || date > today) return false;
+    if (!isValidWholeNumberInput(lastBalance)) return false;
+    return activeCategories.every((cat) => isValidWholeNumberInput(receivedByCategory[cat.key]));
+  }, [selectedOffice, date, today, lastBalance, activeCategories, receivedByCategory]);
+
+  const isStep2Complete = useMemo(() => {
+    return activeCategories.every((cat) => isValidWholeNumberInput(deliveredByCategory[cat.key]));
+  }, [activeCategories, deliveredByCategory]);
+
+  const isStep3Complete = useMemo(() => {
+    return isValidWholeNumberInput(returnedToSender) && isValidWholeNumberInput(missent);
+  }, [returnedToSender, missent]);
+
+  // Category handlers (allow only non-negative whole numbers or blank while editing)
   const handleReceivedChange = (key: string, val: string) => {
-    setReceivedByCategory((prev) => ({ ...prev, [key]: val }));
+    if (val !== '' && !/^\d+$/.test(val.trim())) return;
+    setReceivedByCategory((prev) => ({ ...prev, [key]: val.trim() }));
   };
 
   const handleDeliveredChange = (key: string, val: string) => {
-    setDeliveredByCategory((prev) => ({ ...prev, [key]: val }));
+    if (val !== '' && !/^\d+$/.test(val.trim())) return;
+    setDeliveredByCategory((prev) => ({ ...prev, [key]: val.trim() }));
   };
 
-  // Step 1 Validation
-  const handleProceedToStep2 = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-
+  // Validate Step 1 strictly
+  const validateStep1 = (): string | null => {
+    if (!date || date.trim() === '') {
+      return 'رپورٹ کی تاریخ درج کرنا لازمی ہے۔';
+    }
     if (!selectedOffice) {
-      setErrorMessage('Please select a valid Post Office from the list.');
-      return;
+      return 'براہ کرم فہرست میں سے اپنا پوسٹ آفس منتخب کریں۔';
     }
     if (isSunday(date)) {
-      setErrorMessage('Sunday is an official weekly holiday. Report submission is not required.');
-      return;
+      return 'اتوار سرکاری ہفتہ وار تعطیل ہے۔ اس تاریخ کی رپورٹ جمع کروانا ضروری نہیں ہے۔';
     }
     if (date > today) {
-      setErrorMessage('مستقبل کی تاریخ کی رپورٹ جمع نہیں کروائی جا سکتی۔ براہ کرم آج کی یا سابقہ تاریخ منتخب کریں۔');
+      return 'مستقبل کی تاریخ کی رپورٹ جمع نہیں کروائی جا سکتی۔ براہ کرم آج کی یا سابقہ تاریخ منتخب کریں۔';
+    }
+    if (!isValidWholeNumberInput(lastBalance)) {
+      return 'تمام خانے پُر کرنا لازمی ہیں: براہ کرم "Last Balance (سابقہ بقایا)" درج کریں۔ اگر کوئی بقایا نہیں تو 0 ٹائپ کریں۔';
+    }
+
+    const missingReceived = activeCategories
+      .filter((cat) => !isValidWholeNumberInput(receivedByCategory[cat.key]))
+      .map((cat) => cat.label);
+
+    if (missingReceived.length > 0) {
+      return `کوئی خانہ خالی نہیں رہ سکتا! موصول شدہ ڈاک (Received) میں یہ خانے خالی ہیں: ${missingReceived.join(', ')}۔ اگر کسی کیٹیگری کا کوئی فگر نہیں ہے تو وہاں 0 ٹائپ کرنا لازمی ہے۔`;
+    }
+
+    return null;
+  };
+
+  // Validate Step 2 strictly
+  const validateStep2 = (): string | null => {
+    const missingDelivered = activeCategories
+      .filter((cat) => !isValidWholeNumberInput(deliveredByCategory[cat.key]))
+      .map((cat) => cat.label);
+
+    if (missingDelivered.length > 0) {
+      return `کوئی خانہ خالی نہیں رہ سکتا! ترسیل شدہ ڈاک (Delivered) میں یہ خانے خالی ہیں: ${missingDelivered.join(', ')}۔ اگر کسی کیٹیگری میں کوئی ترسیل نہیں ہوئی تو وہاں 0 ٹائپ کرنا لازمی ہے۔`;
+    }
+
+    return null;
+  };
+
+  // Validate Step 3 strictly
+  const validateStep3 = (): string | null => {
+    if (!isValidWholeNumberInput(returnedToSender)) {
+      return 'کوئی خانہ خالی نہیں رہ سکتا! براہ کرم "Returned to Sender (واپسی ڈاک)" کا خانہ پُر کریں۔ اگر کوئی واپسی نہیں تو 0 ٹائپ کریں۔';
+    }
+    if (!isValidWholeNumberInput(missent)) {
+      return 'کوئی خانہ خالی نہیں رہ سکتا! براہ کرم "Missent Articles (غلط روانگی)" کا خانہ پُر کریں۔ اگر کوئی مس سینٹ نہیں تو 0 ٹائپ کریں۔';
+    }
+
+    return null;
+  };
+
+  // Step 1 -> Step 2 Navigation
+  const handleProceedToStep2 = (e: React.FormEvent) => {
+    e.preventDefault();
+    setStep1Attempted(true);
+    setErrorMessage(null);
+
+    const err = validateStep1();
+    if (err) {
+      setErrorMessage(err);
       return;
     }
 
     setCurrentStep(2);
   };
 
-  // Step 2 Validation
+  // Step 2 -> Step 3 Navigation
   const handleProceedToStep3 = (e: React.FormEvent) => {
     e.preventDefault();
+    setStep2Attempted(true);
     setErrorMessage(null);
 
-    // Verify delivery counts
-    for (const cat of activeCategories) {
-      const rec = parseInt(receivedByCategory[cat.key] || '0', 10) || 0;
-      const del = parseInt(deliveredByCategory[cat.key] || '0', 10) || 0;
-      if (del < 0) {
-        setErrorMessage(`Delivered count for ${cat.label} cannot be negative.`);
-        return;
-      }
+    const err1 = validateStep1();
+    if (err1) {
+      setStep1Attempted(true);
+      setCurrentStep(1);
+      setErrorMessage(err1);
+      return;
     }
 
-    // Auto-fill deposit if empty
-    if (deposit === '') {
-      setDeposit(String(autoDepositValue));
+    const err2 = validateStep2();
+    if (err2) {
+      setErrorMessage(err2);
+      return;
     }
+
+    // Keep deposit synced automatically
+    setDeposit(String(autoDepositValue));
     // Default EMTTS updated to trackable delivered count if unset
     if (emttsUpdated === '') {
       setEmttsUpdated(String(totalEmttsTrackableProcessed || totalDelivered));
@@ -420,9 +500,59 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
     setCurrentStep(3);
   };
 
-  // Open Deep Preview before final submit
-  const handleOpenDeepPreview = () => {
+  // Wizard tab click handler (prevents skipping blank mandatory fields)
+  const handleTabNavigation = (targetStep: 1 | 2 | 3) => {
     setErrorMessage(null);
+    if (targetStep === 1) {
+      setCurrentStep(1);
+      return;
+    }
+    const err1 = validateStep1();
+    if (err1) {
+      setStep1Attempted(true);
+      setCurrentStep(1);
+      setErrorMessage(err1);
+      return;
+    }
+    if (targetStep === 2) {
+      setCurrentStep(2);
+      return;
+    }
+    const err2 = validateStep2();
+    if (err2) {
+      setStep2Attempted(true);
+      setCurrentStep(2);
+      setErrorMessage(err2);
+      return;
+    }
+    setCurrentStep(3);
+  };
+
+  // Validate all 3 steps + totals together
+  const validateAllStepsBeforeSubmit = (): boolean => {
+    const err1 = validateStep1();
+    if (err1) {
+      setStep1Attempted(true);
+      setCurrentStep(1);
+      setErrorMessage(err1);
+      return false;
+    }
+
+    const err2 = validateStep2();
+    if (err2) {
+      setStep2Attempted(true);
+      setCurrentStep(2);
+      setErrorMessage(err2);
+      return false;
+    }
+
+    const err3 = validateStep3();
+    if (err3) {
+      setStep3Attempted(true);
+      setCurrentStep(3);
+      setErrorMessage(err3);
+      return false;
+    }
 
     const valError = validateReportFields({
       date,
@@ -437,9 +567,16 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
 
     if (valError) {
       setErrorMessage(valError);
-      return;
+      return false;
     }
 
+    return true;
+  };
+
+  // Open Deep Preview before final submit
+  const handleOpenDeepPreview = () => {
+    setErrorMessage(null);
+    if (!validateAllStepsBeforeSubmit()) return;
     setIsPreviewModalOpen(true);
   };
 
@@ -448,6 +585,11 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
     if (isSubmitting) return;
 
     setErrorMessage(null);
+    if (!validateAllStepsBeforeSubmit()) {
+      setIsPreviewModalOpen(false);
+      return;
+    }
+
     setSuccessMessage(null);
     setSubmissionReceipt(null);
     setIsPreviewModalOpen(false);
@@ -524,6 +666,9 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
         setEmttsUpdated('');
         setEmttsNotUpdatedManual(null);
         setRemarks('');
+        setStep1Attempted(false);
+        setStep2Attempted(false);
+        setStep3Attempted(false);
         setCurrentStep(1);
       }
     } catch (err: any) {
@@ -575,7 +720,7 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
         {/* Step 1 Tab */}
         <button
           type="button"
-          onClick={() => setCurrentStep(1)}
+          onClick={() => handleTabNavigation(1)}
           className={`p-3 rounded-lg border text-left transition-all cursor-pointer flex items-center space-x-2.5 ${
             currentStep === 1
               ? 'bg-emerald-50 border-[#006633] text-[#006633] font-black shadow-xs ring-1 ring-[#006633]'
@@ -586,17 +731,17 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
             className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
               currentStep === 1
                 ? 'bg-[#006633] text-white'
-                : totalReceivedToday > 0
+                : isStep1Complete
                 ? 'bg-emerald-600 text-white'
                 : 'bg-gray-300 text-gray-700'
             }`}
           >
-            {totalReceivedToday > 0 ? <Check className="w-3.5 h-3.5" /> : '1'}
+            {isStep1Complete ? <Check className="w-3.5 h-3.5" /> : '1'}
           </div>
           <div>
             <span className="block text-[11px] font-bold">Step 1: Received</span>
             <span className="text-[10px] opacity-80 block truncate">
-              {totalReceivedToday > 0 ? `${formatNumber(totalReceivedToday)} Articles` : 'Categories & Last Bal'}
+              {isStep1Complete ? `${formatNumber(totalReceivedToday)} Articles` : 'All Fields Required'}
             </span>
           </div>
         </button>
@@ -604,7 +749,7 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
         {/* Step 2 Tab */}
         <button
           type="button"
-          onClick={() => setCurrentStep(2)}
+          onClick={() => handleTabNavigation(2)}
           className={`p-3 rounded-lg border text-left transition-all cursor-pointer flex items-center space-x-2.5 ${
             currentStep === 2
               ? 'bg-emerald-50 border-[#006633] text-[#006633] font-black shadow-xs ring-1 ring-[#006633]'
@@ -615,17 +760,17 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
             className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
               currentStep === 2
                 ? 'bg-[#006633] text-white'
-                : totalDelivered > 0
+                : isStep2Complete
                 ? 'bg-emerald-600 text-white'
                 : 'bg-gray-300 text-gray-700'
             }`}
           >
-            {totalDelivered > 0 ? <Check className="w-3.5 h-3.5" /> : '2'}
+            {isStep2Complete ? <Check className="w-3.5 h-3.5" /> : '2'}
           </div>
           <div>
             <span className="block text-[11px] font-bold">Step 2: Delivered</span>
             <span className="text-[10px] opacity-80 block truncate">
-              {totalDelivered > 0 ? `${formatNumber(totalDelivered)} Delivered (${deliveryRate}%)` : 'Delivery by Category'}
+              {isStep2Complete ? `${formatNumber(totalDelivered)} Delivered (${deliveryRate}%)` : 'All Fields Required'}
             </span>
           </div>
         </button>
@@ -633,7 +778,7 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
         {/* Step 3 Tab */}
         <button
           type="button"
-          onClick={() => setCurrentStep(3)}
+          onClick={() => handleTabNavigation(3)}
           className={`p-3 rounded-lg border text-left transition-all cursor-pointer flex items-center space-x-2.5 ${
             currentStep === 3
               ? 'bg-emerald-50 border-[#006633] text-[#006633] font-black shadow-xs ring-1 ring-[#006633]'
@@ -644,12 +789,12 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
             className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
               currentStep === 3
                 ? 'bg-[#006633] text-white'
-                : calculatedClosingBal >= 0
+                : isStep3Complete
                 ? 'bg-emerald-600 text-white'
                 : 'bg-gray-300 text-gray-700'
             }`}
           >
-            3
+            {isStep3Complete ? <Check className="w-3.5 h-3.5" /> : '3'}
           </div>
           <div>
             <span className="block text-[11px] font-bold">Step 3: Dispositions & Balances</span>
@@ -867,20 +1012,26 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
       {/* STEP 1: RECEIVED ARTICLES (وصول شدہ ڈاک اور اوپننگ بیلنس) */}
       {/* ======================================================== */}
       {currentStep === 1 && (
-        <form onSubmit={handleProceedToStep2} className="space-y-6">
+        <form onSubmit={handleProceedToStep2} noValidate className="space-y-6">
+          {/* Mandatory Field Notice */}
+          <div className="bg-blue-50 border border-blue-200 text-blue-950 px-3.5 py-2.5 rounded-lg text-xs font-bold flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>تمام خانے پُر کرنا لازمی ہیں — اگر کسی کیٹیگری کا کوئی فگر نہیں ہے تو وہاں 0 ٹائپ کرنا لازمی ہے۔ کوئی خانہ خالی نہ چھوڑیں۔</span>
+          </div>
+
           {/* Section 1A: Opening / Last Balance */}
           <div className="bg-amber-50/70 border border-amber-200 p-4 rounded-xl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
               <div>
                 <label className="block text-xs font-black text-amber-950 uppercase tracking-wide">
-                  Last Balance (Opening Total Articles Brought Forward — سابقہ بقایا کل ڈاک)
+                  Last Balance (Opening Total Articles Brought Forward — سابقہ بقایا کل ڈاک) *
                 </label>
                 <p className="text-[11px] text-amber-800">
                   گزشتہ دن کا ڈیپازٹ یا کل بیلنس جو آج صبح ترسیل کے لیے دستیاب ہے۔
                 </p>
               </div>
               <span className="bg-amber-200/80 text-amber-900 text-[10px] px-2 py-0.5 rounded font-bold self-start">
-                Total Opening
+                Required *
               </span>
             </div>
 
@@ -888,14 +1039,27 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
               <input
                 type="number"
                 min="0"
-                placeholder="0"
+                step="1"
+                required
+                placeholder="0 درج کریں (لازمی)"
                 value={lastBalance}
                 onChange={(e) => {
-                  setLastBalance(e.target.value);
-                  setLastBalanceSource({ type: 'manual', amount: parseInt(e.target.value, 10) || 0 });
+                  const raw = e.target.value;
+                  if (raw !== '' && !/^\d+$/.test(raw.trim())) return;
+                  setLastBalance(raw.trim());
+                  setLastBalanceSource({ type: 'manual', amount: parseInt(raw, 10) || 0 });
                 }}
-                className="w-full bg-white border border-amber-300 text-gray-900 text-base font-black rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-[#006633] font-mono"
+                className={`w-full bg-white text-gray-900 text-base font-black rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-[#006633] font-mono border ${
+                  step1Attempted && !isValidWholeNumberInput(lastBalance)
+                    ? 'border-red-500 ring-1 ring-red-400 bg-red-50/40'
+                    : 'border-amber-300'
+                }`}
               />
+              {step1Attempted && !isValidWholeNumberInput(lastBalance) && (
+                <p className="text-[11px] text-red-600 font-bold mt-1">
+                  لازمی: سابقہ بقایا درج کریں (اگر کوئی نہیں تو 0 لکھیں)
+                </p>
+              )}
               {lastBalanceSource.type === 'previous_report' && lastBalanceSource.date && (
                 <div className="mt-2 p-2 bg-emerald-50 border border-emerald-300 rounded-lg text-[11px] text-emerald-900 font-semibold flex items-center space-x-1.5 shadow-2xs">
                   <CheckCircle2 className="w-3.5 h-3.5 text-[#006633] shrink-0" />
@@ -923,10 +1087,10 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
               <div>
                 <h3 className="font-black text-sm text-gray-900 flex items-center space-x-2">
                   <Inbox className="w-4 h-4 text-[#006633]" />
-                  <span>Received Articles by Category (آج وصول شدہ ڈاک بلحاظ کیٹیگری)</span>
+                  <span>Received Articles by Category (آج وصول شدہ ڈاک بلحاظ کیٹیگری) *</span>
                 </h3>
                 <p className="text-[11px] text-gray-500">
-                  مندرجہ ذیل ہر کیٹیگری میں موصول ہونے والے آرٹیکلز درج کریں۔ کل موصول شدہ خودکار حساب ہو گا۔
+                  مندرجہ ذیل ہر کیٹیگری میں موصول ہونے والے آرٹیکلز درج کریں (نہ ہونے پر 0 لکھیں)۔ کل موصول شدہ خودکار حساب ہو گا۔
                 </p>
               </div>
 
@@ -942,15 +1106,20 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
             {/* Dynamic Category Inputs Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {activeCategories.map((cat) => {
-                const val = receivedByCategory[cat.key] || '';
+                const val = receivedByCategory[cat.key] ?? '';
+                const isMissing = step1Attempted && !isValidWholeNumberInput(val);
                 return (
                   <div
                     key={cat.key}
-                    className="p-3 bg-gray-50/80 hover:bg-gray-50 border border-gray-200 rounded-lg transition-colors"
+                    className={`p-3 rounded-lg border transition-colors ${
+                      isMissing
+                        ? 'bg-red-50/70 border-red-400 ring-1 ring-red-300'
+                        : 'bg-gray-50/80 hover:bg-gray-50 border-gray-200'
+                    }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-gray-800 truncate" title={cat.label}>
-                        {cat.label}
+                        {cat.label} <span className="text-red-600">*</span>
                       </label>
                       {cat.requiresEmtts && (
                         <span className="text-[9px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.2 rounded font-mono">
@@ -966,11 +1135,20 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
                     <input
                       type="number"
                       min="0"
-                      placeholder="0"
+                      step="1"
+                      required
+                      placeholder="0 درج کریں"
                       value={val}
                       onChange={(e) => handleReceivedChange(cat.key, e.target.value)}
-                      className="w-full bg-white border border-gray-300 text-gray-900 text-sm font-bold rounded-md p-2 focus:outline-none focus:ring-1 focus:ring-[#006633] font-mono"
+                      className={`w-full bg-white text-gray-900 text-sm font-bold rounded-md p-2 focus:outline-none focus:ring-1 focus:ring-[#006633] font-mono border ${
+                        isMissing ? 'border-red-500' : 'border-gray-300'
+                      }`}
                     />
+                    {isMissing && (
+                      <span className="text-[10px] text-red-600 font-bold mt-1 block">
+                        لازمی خانہ (0 لکھیں)
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -1023,16 +1201,22 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
       {/* STEP 2: DELIVERED ARTICLES (ترسیل شدہ ڈاک بلحاظ کیٹیگری) */}
       {/* ======================================================== */}
       {currentStep === 2 && (
-        <form onSubmit={handleProceedToStep3} className="space-y-6">
+        <form onSubmit={handleProceedToStep3} noValidate className="space-y-6">
+          {/* Mandatory Field Notice */}
+          <div className="bg-blue-50 border border-blue-200 text-blue-950 px-3.5 py-2.5 rounded-lg text-xs font-bold flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>تمام خانے پُر کرنا لازمی ہیں — اگر کسی کیٹیگری میں کوئی ڈاک ترسیل نہیں ہوئی تو وہاں 0 ٹائپ کرنا لازمی ہے۔ کوئی خانہ خالی نہ چھوڑیں۔</span>
+          </div>
+
           <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-gray-200 mb-4 gap-2">
               <div>
                 <h3 className="font-black text-sm text-gray-900 flex items-center space-x-2">
                   <PackageCheck className="w-4 h-4 text-[#006633]" />
-                  <span>Delivered Articles by Category (ترسیل شدہ ڈاک بلحاظ کیٹیگری)</span>
+                  <span>Delivered Articles by Category (ترسیل شدہ ڈاک بلحاظ کیٹیگری) *</span>
                 </h3>
                 <p className="text-[11px] text-gray-500">
-                  (انہی کیٹیگریز میں بتائیں کہ کتنے کتنے آرٹیکلز کی ترسیل ہوئی۔ کل ترسیل خودکار جمع ہو گی)
+                  (انہی کیٹیگریز میں بتائیں کہ کتنے کتنے آرٹیکلز کی ترسیل ہوئی — نہ ہونے پر 0 درج کریں۔ کل ترسیل خودکار جمع ہو گی)
                 </p>
               </div>
 
@@ -1054,20 +1238,25 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {activeCategories.map((cat) => {
                 const recVal = parseInt(receivedByCategory[cat.key] || '0', 10) || 0;
-                const delVal = deliveredByCategory[cat.key] || '';
+                const delVal = deliveredByCategory[cat.key] ?? '';
                 const numDel = parseInt(delVal, 10) || 0;
                 const isOver = recVal > 0 && numDel > recVal && numLastBalance === 0;
+                const isMissing = step2Attempted && !isValidWholeNumberInput(delVal);
 
                 return (
                   <div
                     key={cat.key}
                     className={`p-3 rounded-lg border transition-colors ${
-                      isOver ? 'bg-amber-50/70 border-amber-300' : 'bg-gray-50/80 border-gray-200'
+                      isMissing
+                        ? 'bg-red-50/70 border-red-400 ring-1 ring-red-300'
+                        : isOver
+                        ? 'bg-amber-50/70 border-amber-300'
+                        : 'bg-gray-50/80 border-gray-200'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-gray-800 truncate" title={cat.label}>
-                        {cat.label}
+                        {cat.label} <span className="text-red-600">*</span>
                       </label>
                       <span className="text-[10px] bg-emerald-100 text-[#006633] font-bold px-1.5 py-0.5 rounded font-mono">
                         Rec: {recVal}
@@ -1077,11 +1266,20 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
                     <input
                       type="number"
                       min="0"
-                      placeholder="0"
+                      step="1"
+                      required
+                      placeholder="0 درج کریں"
                       value={delVal}
                       onChange={(e) => handleDeliveredChange(cat.key, e.target.value)}
-                      className="w-full bg-white border border-gray-300 text-gray-900 text-sm font-bold rounded-md p-2 focus:outline-none focus:ring-1 focus:ring-[#006633] font-mono"
+                      className={`w-full bg-white text-gray-900 text-sm font-bold rounded-md p-2 focus:outline-none focus:ring-1 focus:ring-[#006633] font-mono border ${
+                        isMissing ? 'border-red-500' : 'border-gray-300'
+                      }`}
                     />
+                    {isMissing && (
+                      <span className="text-[10px] text-red-600 font-bold mt-1 block">
+                        لازمی خانہ (0 لکھیں)
+                      </span>
+                    )}
 
                     <div className="flex items-center justify-between mt-1 text-[10px] text-gray-500">
                       <span>Rate: {recVal > 0 ? `${((numDel / recVal) * 100).toFixed(0)}%` : '—'}</span>
@@ -1157,7 +1355,20 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
       {/* STEP 3: DISPOSITIONS & BALANCES (واپسی، مسنٹ اور ڈیپازٹ ڈاک) */}
       {/* ======================================================== */}
       {currentStep === 3 && (
-        <div className="space-y-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleOpenDeepPreview();
+          }}
+          noValidate
+          className="space-y-6"
+        >
+          {/* Mandatory Field Notice */}
+          <div className="bg-blue-50 border border-blue-200 text-blue-950 px-3.5 py-2.5 rounded-lg text-xs font-bold flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>واپسی (Returned) اور مس سینٹ (Missent) دونوں خانے پُر کرنا لازمی ہیں — اگر کوئی آرٹیکل نہیں ہے تو وہاں 0 ٹائپ کرنا لازمی ہے۔</span>
+          </div>
+
           {/* Section 3A: Dispositions */}
           <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs">
             <h3 className="font-black text-sm text-gray-900 mb-1 flex items-center space-x-2">
@@ -1202,35 +1413,79 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
               {/* Returned to Sender */}
-              <div className="bg-red-50/50 border border-red-200 p-3.5 rounded-lg">
+              <div
+                className={`p-3.5 rounded-lg border ${
+                  step3Attempted && !isValidWholeNumberInput(returnedToSender)
+                    ? 'bg-red-50 border-red-400 ring-1 ring-red-300'
+                    : 'bg-red-50/50 border-red-200'
+                }`}
+              >
                 <label className="block font-bold text-red-800 mb-1">
-                  Returned to Sender (واپسی ڈاک)
+                  Returned to Sender (واپسی ڈاک) *
                 </label>
                 <input
                   type="number"
                   min="0"
-                  placeholder="0"
+                  step="1"
+                  required
+                  placeholder="0 درج کریں"
                   value={returnedToSender}
-                  onChange={(e) => setReturnedToSender(e.target.value)}
-                  className="w-full bg-white border border-red-300 text-gray-900 text-sm font-extrabold rounded-lg p-2 focus:ring-1 focus:ring-red-500 font-mono"
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw !== '' && !/^\d+$/.test(raw.trim())) return;
+                    setReturnedToSender(raw.trim());
+                  }}
+                  className={`w-full bg-white text-gray-900 text-sm font-extrabold rounded-lg p-2 focus:ring-1 focus:ring-red-500 font-mono border ${
+                    step3Attempted && !isValidWholeNumberInput(returnedToSender)
+                      ? 'border-red-500'
+                      : 'border-red-300'
+                  }`}
                 />
-                <span className="text-[10px] text-gray-500 mt-1 block">Inadmissible / Refused / Left</span>
+                {step3Attempted && !isValidWholeNumberInput(returnedToSender) ? (
+                  <span className="text-[10px] text-red-600 font-bold mt-1 block">
+                    لازمی خانہ (نہ ہونے پر 0 لکھیں)
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-gray-500 mt-1 block">Inadmissible / Refused / Left</span>
+                )}
               </div>
 
               {/* Missent Articles */}
-              <div className="bg-amber-50/50 border border-amber-200 p-3.5 rounded-lg">
+              <div
+                className={`p-3.5 rounded-lg border ${
+                  step3Attempted && !isValidWholeNumberInput(missent)
+                    ? 'bg-red-50 border-red-400 ring-1 ring-red-300'
+                    : 'bg-amber-50/50 border-amber-200'
+                }`}
+              >
                 <label className="block font-bold text-amber-800 mb-1">
-                  Missent Articles (غلط روانگی ڈاک)
+                  Missent Articles (غلط روانگی ڈاک) *
                 </label>
                 <input
                   type="number"
                   min="0"
-                  placeholder="0"
+                  step="1"
+                  required
+                  placeholder="0 درج کریں"
                   value={missent}
-                  onChange={(e) => setMissent(e.target.value)}
-                  className="w-full bg-white border border-amber-300 text-gray-900 text-sm font-extrabold rounded-lg p-2 focus:ring-1 focus:ring-amber-500 font-mono"
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw !== '' && !/^\d+$/.test(raw.trim())) return;
+                    setMissent(raw.trim());
+                  }}
+                  className={`w-full bg-white text-gray-900 text-sm font-extrabold rounded-lg p-2 focus:ring-1 focus:ring-amber-500 font-mono border ${
+                    step3Attempted && !isValidWholeNumberInput(missent)
+                      ? 'border-red-500'
+                      : 'border-amber-300'
+                  }`}
                 />
-                <span className="text-[10px] text-gray-500 mt-1 block">Misdirected to this office</span>
+                {step3Attempted && !isValidWholeNumberInput(missent) ? (
+                  <span className="text-[10px] text-red-600 font-bold mt-1 block">
+                    لازمی خانہ (نہ ہونے پر 0 لکھیں)
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-gray-500 mt-1 block">Misdirected to this office</span>
+                )}
               </div>
 
               {/* Deposit / Not Delivered — 100% Auto-Calculated (No Manual Entry) */}
@@ -1292,15 +1547,14 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
 
             {/* Deep Preview Trigger Button */}
             <button
-              type="button"
-              onClick={handleOpenDeepPreview}
+              type="submit"
               className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-6 py-2.5 rounded-lg transition-all shadow-xs flex items-center space-x-2 cursor-pointer"
             >
               <Eye className="w-4 h-4" />
               <span>Preview Deep Summary & Submit (تفصیلی جائزہ لیں)</span>
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {/* ======================================================== */}

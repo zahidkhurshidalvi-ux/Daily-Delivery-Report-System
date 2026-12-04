@@ -81,13 +81,15 @@ async function startServer() {
   // Serve static assets from public folder
   app.use(express.static(path.join(process.cwd(), "public")));
 
-  // Vite middleware for development, static dist serving for production & Cloud Run
-  const isCloudRunOrProd =
-    process.env.NODE_ENV === "production" ||
-    Boolean(process.env.K_SERVICE) ||
-    (Boolean(process.env.PORT) && process.env.PORT !== "3000");
+  // Vite middleware for development, static dist serving for production when dist/index.html exists
+  const distPath = path.join(process.cwd(), "dist");
+  const distIndexPath = path.join(distPath, "index.html");
+  const isDevMode =
+    process.env.NODE_ENV === "development" ||
+    process.env.npm_lifecycle_event === "dev";
+  const shouldServeProdDist = !isDevMode && fs.existsSync(distIndexPath);
 
-  if (!isCloudRunOrProd) {
+  if (!shouldServeProdDist) {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -119,10 +121,9 @@ async function startServer() {
       }
     });
   } else {
-    const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      res.sendFile(distIndexPath);
     });
   }
 
