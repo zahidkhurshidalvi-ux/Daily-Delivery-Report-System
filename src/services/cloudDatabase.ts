@@ -501,6 +501,37 @@ export async function saveArticleCategoriesToCloud(
 }
 
 /**
+ * Ensure legacy stored article category configs (e.g. older 9-category docs)
+ * automatically include newer system defaults like Medical without duplicating
+ * an admin-added category with a custom key.
+ */
+export function mergeDefaultArticleCategories(stored: ArticleCategoryConfig[]): ArticleCategoryConfig[] {
+  const list = Array.isArray(stored) ? [...stored] : [];
+  const norm = (s?: string) => String(s || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+
+  for (const defCat of DEFAULT_ARTICLE_CATEGORIES) {
+    const defKey = norm(defCat.key);
+    const defCode = norm(defCat.code);
+    const defLabel = norm(defCat.label);
+    const alreadyExists = list.some((c) => {
+      const k = norm(c.key);
+      const code = norm(c.code);
+      const lbl = norm(c.label);
+      return (
+        k === defKey ||
+        code === defCode ||
+        lbl === defLabel ||
+        (defKey === 'medical' && (k.startsWith('medical') || k.startsWith('med') || lbl.includes('medical')))
+      );
+    });
+    if (!alreadyExists) {
+      list.push({ ...defCat, sortOrder: list.length + 1 });
+    }
+  }
+  return list;
+}
+
+/**
  * Subscribe to Article Categories configuration in real time
  */
 export function subscribeToArticleCategories(
@@ -514,7 +545,7 @@ export function subscribeToArticleCategories(
       if (docSnap.exists()) {
         const data = docSnap.data();
         if (data && Array.isArray(data.categories) && data.categories.length > 0) {
-          onUpdate(data.categories);
+          onUpdate(mergeDefaultArticleCategories(data.categories));
           return;
         }
       }

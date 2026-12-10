@@ -8,6 +8,7 @@ import {
   cleanAndFilterReports,
   buildDailyPostmanArticleReport,
   FINAL_ARTICLE_CATEGORIES,
+  getCategoryCount,
   DailyPostmanArticleReportData,
   PostmanReportRow,
   OfficeReportGroup,
@@ -159,10 +160,10 @@ export const ReportsList: React.FC<ReportsListProps> = ({
   // Build the comprehensive Daily Postman Article Report Data for the active date or date range
   const rawReportData: DailyPostmanArticleReportData = useMemo(() => {
     if (dateMode === 'range') {
-      return buildDailyPostmanArticleReport(validReports, validOffices, fromDate, toDate);
+      return buildDailyPostmanArticleReport(validReports, validOffices, fromDate, toDate, categories);
     }
-    return buildDailyPostmanArticleReport(validReports, validOffices, activeDate);
-  }, [validReports, validOffices, dateMode, activeDate, fromDate, toDate]);
+    return buildDailyPostmanArticleReport(validReports, validOffices, activeDate, undefined, categories);
+  }, [validReports, validOffices, dateMode, activeDate, fromDate, toDate, categories]);
 
   // Filter the report data according to user role and UI filters
   const filteredReportData: DailyPostmanArticleReportData = useMemo(() => {
@@ -1160,16 +1161,8 @@ export const ReportsList: React.FC<ReportsListProps> = ({
                   </thead>
                   <tbody className="divide-y divide-gray-100 font-medium text-gray-800">
                     {FINAL_ARTICLE_CATEGORIES.map((cat) => {
-                      const recVal =
-                        viewingReport.receivedBreakdown &&
-                        viewingReport.receivedBreakdown[cat.key] !== undefined
-                          ? Number(viewingReport.receivedBreakdown[cat.key]) || 0
-                          : 0;
-                      const delVal =
-                        viewingReport.deliveredBreakdown &&
-                        viewingReport.deliveredBreakdown[cat.key] !== undefined
-                          ? Number(viewingReport.deliveredBreakdown[cat.key]) || 0
-                          : 0;
+                      const recVal = getCategoryCount(viewingReport.receivedBreakdown, cat.key, categories);
+                      const delVal = getCategoryCount(viewingReport.deliveredBreakdown, cat.key, categories);
                       const bal = Math.max(0, recVal - delVal);
 
                       return (

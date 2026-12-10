@@ -11,6 +11,7 @@ import {
   isSunday,
   normalizeDateToIso,
   getMissingDatesForOffice,
+  getCategoryCount,
   SYSTEM_LAUNCH_DATE,
 } from '../utils/calculations';
 import {
@@ -127,6 +128,14 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
       if (!initial.mo && initial.money_order) {
         initial.mo = String(initial.money_order);
       }
+      activeCategories.forEach((cat) => {
+        if (initial[cat.key] === undefined) {
+          const resolved = getCategoryCount(editingReport.receivedBreakdown, cat.key, categories);
+          if (editingReport.receivedBreakdown && Object.keys(editingReport.receivedBreakdown).length > 0) {
+            initial[cat.key] = String(resolved);
+          }
+        }
+      });
       return initial;
     }
     return {};
@@ -157,6 +166,14 @@ export const DailyReportForm: React.FC<DailyReportFormProps> = ({
       if (!initial.mo && initial.money_order) {
         initial.mo = String(initial.money_order);
       }
+      activeCategories.forEach((cat) => {
+        if (initial[cat.key] === undefined) {
+          const resolved = getCategoryCount(editingReport.deliveredBreakdown, cat.key, categories);
+          if (editingReport.deliveredBreakdown && Object.keys(editingReport.deliveredBreakdown).length > 0) {
+            initial[cat.key] = String(resolved);
+          }
+        }
+      });
       return initial;
     }
     return {};

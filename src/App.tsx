@@ -34,6 +34,7 @@ import {
   subscribeToHolidays,
   subscribeToArticleCategories,
   saveArticleCategoriesToCloud,
+  mergeDefaultArticleCategories,
 } from './services/cloudDatabase';
 import { Header } from './components/Header';
 import { Sidebar, NavTab } from './components/Sidebar';
@@ -184,7 +185,7 @@ export default function App() {
   const [categories, setCategories] = useState<ArticleCategoryConfig[]>(() => {
     try {
       const saved = safeStorage.getItem('pakpost_categories');
-      return saved ? JSON.parse(saved) : DEFAULT_ARTICLE_CATEGORIES;
+      return saved ? mergeDefaultArticleCategories(JSON.parse(saved)) : DEFAULT_ARTICLE_CATEGORIES;
     } catch {
       return DEFAULT_ARTICLE_CATEGORIES;
     }

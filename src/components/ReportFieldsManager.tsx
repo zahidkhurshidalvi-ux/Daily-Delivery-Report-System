@@ -91,11 +91,33 @@ export const ReportFieldsManager: React.FC<ReportFieldsManagerProps> = ({
           : c
       );
     } else {
+      const canonicalMap: Record<string, string> = {
+        rgl: 'rgl',
+        parcel: 'parcel',
+        ums: 'ums',
+        ordinary: 'ordinary',
+        excise: 'excise',
+        vpp: 'vpp',
+        vpp_vpl: 'vpp',
+        mo: 'mo',
+        money_order: 'mo',
+        echallan: 'echallan',
+        e_challan: 'echallan',
+        cod: 'cod',
+        medical: 'medical',
+        med: 'medical',
+      };
+      const canonicalCandidate = canonicalMap[key];
+      const finalKey =
+        canonicalCandidate && !categories.some((c) => c.key === canonicalCandidate)
+          ? canonicalCandidate
+          : `${key}_${Date.now().toString(36).substr(2, 4)}`;
+
       const newCat: ArticleCategoryConfig = {
         id: `cat-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        key: `${key}_${Date.now().toString(36).substr(2, 4)}`,
+        key: finalKey,
         label: cleanLabel,
-        code: code.trim().toUpperCase() || cleanLabel.slice(0, 5).toUpperCase(),
+        code: code.trim().toUpperCase() || (canonicalCandidate === 'medical' ? 'MED' : cleanLabel.slice(0, 5).toUpperCase()),
         description: description.trim(),
         requiresEmtts,
         enabled,
@@ -162,7 +184,7 @@ export const ReportFieldsManager: React.FC<ReportFieldsManagerProps> = ({
   const handleResetDefaults = async () => {
     if (
       confirm(
-        'Reset all article fields to standard Pakistan Post defaults (RGL, Parcel, UMS, Ordinary, Excise, VPP/VPL, Money Order, E-Challan, COD)?'
+        'Reset all article fields to standard Pakistan Post defaults (RGL, Parcel, UMS, Ordinary, Excise, VPP/VPL, Money Order, E-Challan, COD, Medical)?'
       )
     ) {
       await onSaveCategories(DEFAULT_ARTICLE_CATEGORIES);
@@ -199,7 +221,7 @@ export const ReportFieldsManager: React.FC<ReportFieldsManagerProps> = ({
           <button
             onClick={handleResetDefaults}
             className="bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs px-3 py-2 rounded-lg border border-gray-300 transition-all flex items-center space-x-1.5 cursor-pointer"
-            title="Reset to Pakistan Post 9 standard categories"
+            title="Reset to Pakistan Post 10 standard categories"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Official Defaults</span>

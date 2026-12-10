@@ -1,4 +1,4 @@
-import { DailyReport, PostOffice, OfficialHoliday, Postman } from '../types';
+import { DailyReport, PostOffice, OfficialHoliday, Postman, ArticleCategoryConfig } from '../types';
 
 /**
  * Calculates Today's Closing Balance using the official postal formula:
@@ -223,12 +223,64 @@ export const FINAL_ARTICLE_CATEGORIES: FinalArticleCategory[] = [
   { key: 'medical', label: 'Medical', code: 'MED' },
 ];
 
+const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
+  rgl: ['rgl', 'registered', 'registered_letter', 'reg_letter'],
+  parcel: ['parcel', 'parcels', 'parcel_post'],
+  ums: ['ums', 'urgent_mail', 'speed_post'],
+  ordinary: ['ordinary', 'ord', 'ordinary_mail', 'unregistered'],
+  excise: ['excise', 'excise_taxation', 'smart_card'],
+  vpp: ['vpp', 'vpl', 'vpp_vpl', 'vpp/vpl', 'value_payable'],
+  mo: ['mo', 'money_order', 'emo', 'moneyorder'],
+  echallan: ['echallan', 'e_challan', 'e-challan', 'challan'],
+  cod: ['cod', 'cash_on_delivery'],
+  medical: ['medical', 'med', 'medical_articles', 'medical_post', 'medicine'],
+};
+
+function normalizeCategoryToken(val: string): string {
+  return String(val || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function doesKeyMatchCategory(rawKey: string, catKey: string): boolean {
+  const normRaw = normalizeCategoryToken(rawKey);
+  const normCat = normalizeCategoryToken(catKey);
+  if (!normRaw || !normCat) return false;
+  if (normRaw === normCat) return true;
+
+  const aliases = CATEGORY_ALIAS_MAP[normCat] || [normCat];
+  for (const alias of aliases) {
+    const normAlias = normalizeCategoryToken(alias);
+    if (!normAlias) continue;
+    if (normRaw === normAlias) return true;
+    // Handle ReportFieldsManager generated keys like "medical_m4x9" or "med_k2a1"
+    if (
+      String(rawKey).toLowerCase().startsWith(`${alias.toLowerCase()}_`) ||
+      String(rawKey).toLowerCase().startsWith(`${alias.toLowerCase()}-`)
+    ) {
+      return true;
+    }
+  }
+
+  if (normCat === 'medical' && normRaw.includes('medical')) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Returns normalized count for an article category from CategoryBreakdown.
- * Automatically combines historical RGL subcategories (Intl + Domestic + Insured)
- * and Parcel subcategories (Intl + Domestic + Insured) safely without double counting.
+ * Automatically combines historical RGL subcategories (Intl + Domestic + Insured),
+ * Parcel subcategories (Intl + Domestic + Insured), aliases, and dynamically
+ * generated ReportFieldsManager keys (e.g. medical_xxxx).
  */
-export function getCategoryCount(breakdown?: Record<string, any>, catKey: string = ''): number {
+export function getCategoryCount(
+  breakdown?: Record<string, any>,
+  catKey: string = '',
+  categoriesConfig?: ArticleCategoryConfig[]
+): number {
   if (!breakdown || typeof breakdown !== 'object') return 0;
 
   if (catKey === 'rgl') {
@@ -238,7 +290,8 @@ export function getCategoryCount(breakdown?: Record<string, any>, catKey: string
     const intl = Number(breakdown.rgl_international || breakdown.rgl_intl) || 0;
     const dom = Number(breakdown.rgl_domestic || breakdown.rgl_dom) || 0;
     const ins = Number(breakdown.rgl_insured || breakdown.rgl_ins) || 0;
-    return Math.max(0, intl + dom + ins);
+    const legacySum = Math.max(0, intl + dom + ins);
+    if (legacySum > 0) return legacySum;
   }
 
   if (catKey === 'parcel') {
@@ -248,26 +301,62 @@ export function getCategoryCount(breakdown?: Record<string, any>, catKey: string
     const intl = Number(breakdown.parcel_international || breakdown.parcel_intl) || 0;
     const dom = Number(breakdown.parcel_domestic || breakdown.parcel_dom) || 0;
     const ins = Number(breakdown.parcel_insured || breakdown.parcel_ins) || 0;
-    return Math.max(0, intl + dom + ins);
+    const legacySum = Math.max(0, intl + dom + ins);
+    if (legacySum > 0) return legacySum;
   }
 
-  if (catKey === 'mo') {
-    return Math.max(0, Number(breakdown.mo ?? breakdown.money_order ?? breakdown.emo) || 0);
+  // 1. Direct canonical key check
+  const directVal = breakdown[catKey];
+  if (directVal !== undefined && directVal !== null && directVal !== '') {
+    return Math.max(0, Number(directVal) || 0);
   }
 
-  if (catKey === 'echallan') {
-    return Math.max(0, Number(breakdown.echallan ?? breakdown.e_challan ?? breakdown['e-challan']) || 0);
+  // 2. Configured category lookup (if admin added/edited a category with custom key e.g. medical_m8x2)
+  if (Array.isArray(categoriesConfig) && categoriesConfig.length > 0) {
+    let matchedConfigSum = 0;
+    let foundConfiguredKey = false;
+    for (const cfg of categoriesConfig) {
+      if (!cfg || !cfg.key) continue;
+      if (
+        doesKeyMatchCategory(cfg.key, catKey) ||
+        doesKeyMatchCategory(cfg.label || '', catKey) ||
+        doesKeyMatchCategory(cfg.code || '', catKey)
+      ) {
+        const cfgVal = breakdown[cfg.key];
+        if (cfgVal !== undefined && cfgVal !== null && cfgVal !== '') {
+          matchedConfigSum += Math.max(0, Number(cfgVal) || 0);
+          foundConfiguredKey = true;
+        }
+      }
+    }
+    if (foundConfiguredKey) {
+      return matchedConfigSum;
+    }
   }
 
-  if (catKey === 'vpp') {
-    return Math.max(0, Number(breakdown.vpp ?? breakdown.vpp_vpl ?? breakdown['vpp/vpl']) || 0);
+  // 3. Explicit aliases & ReportFieldsManager timestamp-suffixed keys (e.g. medical_xxxx, med_xxxx)
+  let fallbackSum = 0;
+  let foundFallback = false;
+  for (const [rawKey, rawVal] of Object.entries(breakdown)) {
+    if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+    // Skip legacy RGL/Parcel subcategories when checking generic keys
+    if (
+      (catKey === 'rgl' && /^rgl_(international|domestic|insured|intl|dom|ins)$/i.test(rawKey)) ||
+      (catKey === 'parcel' && /^parcel_(international|domestic|insured|intl|dom|ins)$/i.test(rawKey))
+    ) {
+      continue;
+    }
+    if (doesKeyMatchCategory(rawKey, catKey)) {
+      fallbackSum += Math.max(0, Number(rawVal) || 0);
+      foundFallback = true;
+    }
   }
 
-  if (catKey === 'medical') {
-    return Math.max(0, Number(breakdown.medical ?? breakdown.med) || 0);
+  if (foundFallback) {
+    return fallbackSum;
   }
 
-  return Math.max(0, Number(breakdown[catKey]) || 0);
+  return 0;
 }
 
 export type ReportSubmissionStatus = 'Submitted' | 'Report Not Submitted' | 'Incomplete';
@@ -354,7 +443,8 @@ export function buildDailyPostmanArticleReport(
   reports: DailyReport[],
   postOffices: PostOffice[],
   targetDate: string,
-  endDate?: string
+  endDate?: string,
+  categoriesConfig?: ArticleCategoryConfig[]
 ): DailyPostmanArticleReportData {
   const validOffices = cleanAndFilterPostOffices(postOffices);
   const validReports = cleanAndFilterReports(reports);
@@ -426,11 +516,11 @@ export function buildDailyPostmanArticleReport(
 
     if (isDateRange) {
       // MULTI-DATE DATE RANGE AGGREGATION: Aggregate all submissions for this office
-      row = createPostmanRangeRow(globalSrNo++, office.name, '', undefined, true, officeReports, prevDeposit);
+      row = createPostmanRangeRow(globalSrNo++, office.name, '', undefined, true, officeReports, prevDeposit, categoriesConfig);
     } else {
       // SINGLE DATE MODE: Exactly one report row per office for the target date
       const rep = officeReports[0];
-      row = createPostmanRow(globalSrNo++, office.name, '', undefined, true, rep, prevDeposit);
+      row = createPostmanRow(globalSrNo++, office.name, '', undefined, true, rep, prevDeposit, categoriesConfig);
     }
 
     allRows.push(row);
@@ -544,7 +634,8 @@ function createPostmanRow(
   postmanId: string | undefined,
   isRegisteredPostman: boolean,
   report?: DailyReport,
-  previousDepositBalance?: number | null
+  previousDepositBalance?: number | null,
+  categoriesConfig?: ArticleCategoryConfig[]
 ): PostmanReportRow {
   const isMissingReport = !report || report.submittedBy === 'NOT_SUBMITTED' || report.remarks?.includes('Report not submitted');
 
@@ -596,11 +687,11 @@ function createPostmanRow(
   let delSum = 0;
 
   FINAL_ARTICLE_CATEGORIES.forEach((cat) => {
-    const rVal = getCategoryCount(report.receivedBreakdown, cat.key);
+    const rVal = getCategoryCount(report.receivedBreakdown, cat.key, categoriesConfig);
     recMap[cat.key] = rVal;
     recSum += rVal;
 
-    const dVal = getCategoryCount(report.deliveredBreakdown, cat.key);
+    const dVal = getCategoryCount(report.deliveredBreakdown, cat.key, categoriesConfig);
     delMap[cat.key] = dVal;
     delSum += dVal;
   });
@@ -668,7 +759,8 @@ function createPostmanRangeRow(
   postmanId: string | undefined,
   isRegisteredPostman: boolean,
   pReports: DailyReport[],
-  previousDepositBalance?: number | null
+  previousDepositBalance?: number | null,
+  categoriesConfig?: ArticleCategoryConfig[]
 ): PostmanReportRow {
   const valid = pReports.filter(
     (r) => r && r.submittedBy !== 'NOT_SUBMITTED' && !r.remarks?.includes('Report not submitted')
@@ -733,8 +825,8 @@ function createPostmanRangeRow(
     let dayRec = 0;
     let dayDel = 0;
     FINAL_ARTICLE_CATEGORIES.forEach((cat) => {
-      const rv = getCategoryCount(r.receivedBreakdown, cat.key);
-      const dv = getCategoryCount(r.deliveredBreakdown, cat.key);
+      const rv = getCategoryCount(r.receivedBreakdown, cat.key, categoriesConfig);
+      const dv = getCategoryCount(r.deliveredBreakdown, cat.key, categoriesConfig);
       (recMap[cat.key] as number) += rv;
       (delMap[cat.key] as number) += dv;
       dayRec += rv;
